@@ -24,4 +24,4 @@ Self-taught developer from Egypt 🇪🇬. I work as a manga/manhwa editor (clea
 - Completed: IT+ Fundamentals, CS50, Python & AI Basics
 - Now: Cyber Security fundamentals, Networking, Linux & Windows
 
-Practice code: [cs50-python-practice](https://github.com/12mo1h/cs50-python-practice) · [python-course-tasks](https://github.com/12mo1h/python-course-tasks)
+Practice code (CS50 + Python course): [learning-python](https://github.com/12mo1h/python-course-tasks)
