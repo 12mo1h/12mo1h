@@ -29,7 +29,7 @@
 **Languages:** Python · C#
 **Python:** discord.py · NumPy · pandas · Matplotlib · scikit-learn · SymPy
 **Game dev:** Unity (URP 2D)
-**Tools:** Git & GitHub · VS Code
+**Tools:** Git & GitHub
 **Editing:** cleaning & typesetting manga/manhwa
 
 ---
