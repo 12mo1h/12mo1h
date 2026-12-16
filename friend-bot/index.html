@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>صاحبي</title>
+<style>
+:root{--bg:#0f1419;--panel:#171d25;--line:#252e3a;--text:#e8edf2;--dim:#8794a3;--accent:#2dd4bf;--me:#134e4a;--bot:#1e2733;--danger:#f87171}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font-family:"Segoe UI","Noto Sans Arabic",Tahoma,system-ui,sans-serif;display:flex;flex-direction:column;font-size:17px}
+header{display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line);padding-top:max(10px,env(safe-area-inset-top))}
+header h1{font-size:19px;margin:0;flex:1}
+header small{color:var(--dim);font-weight:400;font-size:13px;margin-inline-start:8px}
+.ib{background:none;border:1px solid var(--line);color:var(--text);border-radius:10px;min-width:42px;height:42px;font-size:18px;cursor:pointer}
+.ib:hover{border-color:var(--accent)} .ib.on{background:var(--accent);color:#04201d;border-color:var(--accent)}
+#msgs{flex:1;overflow-y:auto;padding:16px 14px;display:flex;flex-direction:column;gap:10px;scroll-behavior:smooth}
+.m{max-width:min(82%,640px);padding:10px 14px;border-radius:16px;line-height:1.7;white-space:pre-wrap;word-break:break-word}
+.m.me{align-self:flex-start;background:var(--me);border-end-start-radius:4px}
+.m.bot{align-self:flex-end;background:var(--bot);border-end-end-radius:4px}
+.m.err{align-self:center;background:#3b1d1d;color:#fecaca;font-size:15px}
+.empty{margin:auto;color:var(--dim);text-align:center;line-height:2}
+.typing{align-self:flex-end;color:var(--dim);padding:4px 10px}
+.typing span{display:inline-block;width:7px;height:7px;margin:0 2px;border-radius:50%;background:var(--dim);animation:b 1.2s infinite}
+.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}
+@keyframes b{0%,60%,100%{opacity:.25;transform:none}30%{opacity:1;transform:translateY(-4px)}}
+footer{padding:10px 12px;background:var(--panel);border-top:1px solid var(--line);padding-bottom:max(10px,env(safe-area-inset-bottom))}
+.row{display:flex;gap:8px;align-items:flex-end}
+textarea{flex:1;resize:none;max-height:150px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:11px 14px;font:inherit;line-height:1.5;outline:none}
+textarea:focus{border-color:var(--accent)}
+#mic,#send{width:48px;height:48px;border-radius:50%;border:none;font-size:20px;cursor:pointer;flex:none}
+#send{background:var(--accent);color:#04201d} #send:disabled{opacity:.4}
+#mic{background:var(--bot);color:var(--text);border:1px solid var(--line)}
+#mic.rec{background:var(--danger);color:#fff;animation:p 1.2s infinite}
+@keyframes p{0%{box-shadow:0 0 0 0 #f8717188}100%{box-shadow:0 0 0 14px #f8717100}}
+.opts{display:flex;gap:16px;margin-top:8px;color:var(--dim);font-size:14px;flex-wrap:wrap}
+.opts label{display:flex;gap:6px;align-items:center;cursor:pointer}
+#status{min-height:18px;color:var(--dim);font-size:14px;margin-top:6px}
+#drawer{position:fixed;inset:0 auto 0 0;width:min(420px,92vw);background:var(--panel);border-inline-end:1px solid var(--line);transform:translateX(-105%);transition:.25s;z-index:5;display:flex;flex-direction:column}
+[dir=rtl] #drawer{inset:0 0 0 auto;transform:translateX(105%);border-inline-end:none;border-inline-start:1px solid var(--line)}
+#drawer.open{transform:none}
+#drawer h2{margin:0;padding:14px;font-size:17px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}
+#people{flex:1;overflow:auto;padding:14px;white-space:pre-wrap;line-height:1.8;font-size:15px}
+</style>
+</head>
+<body>
+<header>
+  <h1>صاحبي <small id="model"></small></h1>
+  <button class="ib" id="speakT" title="الرد بصوت">🔊</button>
+  <button class="ib" id="peopleB" title="الناس اللي فاكرهم">👥</button>
+  <button class="ib" id="newB" title="محادثة جديدة (بيحفظ الأول)">✨</button>
+</header>
+<div id="msgs"><div class="empty" id="empty">احكيلي. اكتب أو اضغط 🎤 وتكلم.<br>كلامك بيفضل على جهازك.</div></div>
+<footer>
+  <div class="row">
+    <button id="mic" title="تكلم">🎤</button>
+    <textarea id="t" rows="1" placeholder="اكتب هنا..."></textarea>
+    <button id="send" title="ابعت">➤</button>
+  </div>
+  <div class="opts">
+    <label><input type="checkbox" id="auto"> ابعت تلقائي بعد الكلام</label>
+  </div>
+  <div id="status"></div>
+</footer>
+<aside id="drawer">
+  <h2>الناس اللي فاكرهم <button class="ib" id="closeD">✕</button></h2>
+  <div id="people"></div>
+</aside>
+<script>
+const $=id=>document.getElementById(id);
+const msgs=$('msgs'),t=$('t'),sendB=$('send'),mic=$('mic'),statusEl=$('status');
+let cfg={tts:'browser'},speakOn=localStorage.speak==='1',busy=false,audioEl=null;
+$('auto').checked=localStorage.auto==='1';
+$('auto').onchange=e=>localStorage.auto=e.target.checked?'1':'0';
+function setStatus(s){statusEl.textContent=s||''}
+function add(role,text){$('empty')?.remove();const d=document.createElement('div');d.className='m '+role;d.textContent=text;msgs.appendChild(d);msgs.scrollTop=msgs.scrollHeight;return d}
+async function api(path,opt){const r=await fetch(path,opt);let j={};const ct=r.headers.get('content-type')||'';
+  if(ct.includes('json'))j=await r.json();else if(r.ok)return r;
+  if(!r.ok)throw new Error(j.error||('خطأ '+r.status));return j}
+function grow(){t.style.height='auto';t.style.height=Math.min(t.scrollHeight,150)+'px'}
+t.addEventListener('input',grow);
+t.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}});
+sendB.onclick=send;
+async function send(){
+  const text=t.value.trim();if(!text||busy)return;
+  busy=true;sendB.disabled=true;t.value='';grow();add('me',text);setStatus('');
+  const ty=document.createElement('div');ty.className='typing';ty.innerHTML='<span></span><span></span><span></span>';msgs.appendChild(ty);msgs.scrollTop=msgs.scrollHeight;
+  try{const j=await api('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
+    ty.remove();add('bot',j.reply);if(speakOn)speak(j.reply)}
+  catch(e){ty.remove();add('err',e.message)}
+  busy=false;sendB.disabled=false;t.focus()}
+/* ---- voice out ---- */
+function stopSpeech(){speechSynthesis.cancel();if(audioEl){audioEl.pause();audioEl=null}}
+async function speak(text){
+  stopSpeech();
+  if(cfg.tts!=='browser'){
+    try{const r=await api('/api/speak',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
+      audioEl=new Audio(URL.createObjectURL(await r.blob()));audioEl.play();return}
+    catch(e){setStatus('صوت السيرفر فشل ('+e.message+') — هستخدم صوت المتصفح')}}
+  const u=new SpeechSynthesisUtterance(text);const vs=speechSynthesis.getVoices();
+  const v=vs.find(v=>/ar-EG/i.test(v.lang))||vs.find(v=>/^ar/i.test(v.lang));
+  if(!v){setStatus('مفيش صوت عربي على جهازك. ضيف صوت عربي من إعدادات النظام أو فعّل Piper.');return}
+  u.voice=v;u.lang=v.lang;speechSynthesis.speak(u)}
+function paintSpeak(){$('speakT').classList.toggle('on',speakOn)}
+$('speakT').onclick=()=>{speakOn=!speakOn;localStorage.speak=speakOn?'1':'0';paintSpeak();if(!speakOn)stopSpeech()};
+paintSpeak();
+/* ---- voice in ---- */
+let rec=null,chunks=[],stream=null;
+mic.onclick=async()=>{
+  if(rec){rec.stop();return}
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}
+  catch(e){setStatus('المايك مش متاح: اسمح للمتصفح بالمايك.');return}
+  stopSpeech();chunks=[];rec=new MediaRecorder(stream);
+  rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+  rec.onstop=async()=>{
+    const type=rec.mimeType||'audio/webm';rec=null;mic.classList.remove('rec');mic.textContent='🎤';
+    stream.getTracks().forEach(x=>x.stop());
+    if(!chunks.length)return;setStatus('بحوّل الكلام لنص...');
+    try{const j=await api('/api/transcribe',{method:'POST',headers:{'Content-Type':type},body:new Blob(chunks,{type})});
+      setStatus('');if(j.text){t.value=(t.value?t.value+' ':'')+j.text;grow();$('auto').checked?send():t.focus()}else setStatus('مسمعتش حاجة، جرّب تاني.')}
+    catch(e){setStatus(e.message)}};
+  rec.start();mic.classList.add('rec');mic.textContent='⏹';setStatus('بسمعك... اضغط ⏹ لما تخلّص')};
+/* ---- people / new ---- */
+async function loadPeople(){const j=await api('/api/people');$('people').textContent=j.people}
+$('peopleB').onclick=async()=>{await loadPeople();$('drawer').classList.add('open')};
+$('closeD').onclick=()=>$('drawer').classList.remove('open');
+$('newB').onclick=async()=>{setStatus('بحفظ الذاكرة...');
+  try{const j=await api('/api/new',{method:'POST'});msgs.innerHTML='';
+    msgs.insertAdjacentHTML('beforeend','<div class="empty" id="empty">محادثة جديدة.</div>');setStatus(j.message)}
+  catch(e){setStatus(e.message)}};
+api('/api/config').then(c=>{cfg=c;$('model').textContent=c.model}).catch(()=>{});
+speechSynthesis.getVoices();
+</script>
+</body>
+</html>
