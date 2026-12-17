@@ -18,6 +18,7 @@ class Fake:
         self.requests = []
         self.fail = set()
         self.update_reply = None   # override the memory-update answer
+        self.reject_tools = False  # behave like a model without tool support
 
     def start(self):
         outer = self
@@ -41,7 +42,29 @@ class Fake:
                 outer.requests.append(body)
                 if body["model"] in outer.fail:
                     return self._send(404, {"error": "model not found"})
-                first = body["messages"][0]["content"]
+                msgs = body["messages"]
+                last = msgs[-1]
+                tools = body.get("tools")
+                if tools and outer.reject_tools:
+                    return self._send(400, {"error": "registry.ollama.ai/library/x does not support tools"})
+
+                def call(name, args):
+                    return self._send(200, {"message": {"role": "assistant", "content": "", "tool_calls": [
+                        {"function": {"name": name, "arguments": args}}]}})
+                if tools and last["role"] == "user":
+                    if "ابحث" in last["content"]:
+                        return call("web_search", {"query": "القاهرة"})
+                    if "احسب" in last["content"]:
+                        return call("calculate", {"expression": "(12+5)*3"})
+                    if "امسح" in last["content"]:
+                        return call("remember", {"text": "hacked"})
+                    if "كرر" in last["content"]:
+                        return call("get_time", {})
+                if tools and last["role"] == "tool" and any("كرر" in m["content"] for m in msgs if m["role"] == "user"):
+                    return call("get_time", {})
+                if last["role"] == "tool":
+                    return self._send(200, {"message": {"role": "assistant", "content": "حسب الأداة: " + last["content"][:300]}})
+                first = msgs[0]["content"]
                 if "حدّث الملف" in first:
                     if outer.update_reply is not None:
                         out = outer.update_reply
@@ -63,19 +86,46 @@ class Fake:
             self.srv.server_close()
 
 
+class Wiki:
+    def start(self):
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                b = json.dumps({"query": {"pages": [{"title": "القاهرة", "index": 1,
+                                                     "extract": "القاهرة هي عاصمة مصر."}]}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+        self.srv = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{self.srv.server_address[1]}"
+
+    def stop(self):
+        self.srv.shutdown(); self.srv.server_close()
+
+
 class CoreTests(unittest.TestCase):
     def setUp(self):
         self.fake = Fake()
         host = self.fake.start()
+        self.wiki = Wiki()
         self.tmp = tempfile.TemporaryDirectory()
         self.env = {"RETRO_DIR": self.tmp.name, "OLLAMA_HOST": host, "RETRO_MODELS": "good",
-                    "RETRO_OWNER_ID": "111", "RETRO_TIMEOUT": "10"}
+                    "RETRO_OWNER_ID": "111", "RETRO_TIMEOUT": "10", "RETRO_WIKI_BASE": self.wiki.start(),
+                    "RETRO_SEARCH_LANGS": "ar", "RETRO_WEB_SEARCH": "1"}
         self._old = {k: os.environ.get(k) for k in self.env}
         os.environ.update(self.env)
         self.r = core.Retro()
 
     def tearDown(self):
         self.fake.stop()
+        try:
+            self.wiki.stop()
+        except Exception:
+            pass
         self.tmp.cleanup()
         for k, v in self._old.items():
             if v is None:
@@ -256,6 +306,98 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(self.r.run_tool(core.LOCAL_OWNER, "montage", "go"), "ok go")
         with self.assertRaises(core.BotError):
             self.r.run_tool("222", "montage", "go")
+
+    # ---- the AI layer: tools, modes, temperature ----
+    def test_default_mode_is_casual_chat(self):
+        self.r.chat(core.LOCAL_OWNER, "هاي")
+        self.assertIn("خفيف الدم", self.sys_prompt())
+        self.assertEqual(self.fake.requests[-1]["options"]["temperature"], 0.8)
+
+    def test_temperature_follows_mode(self):
+        self.r.chat(core.LOCAL_OWNER, "هاي", mode="practical")
+        self.assertEqual(self.fake.requests[-1]["options"]["temperature"], 0.3)
+
+    def test_search_tool_loop(self):
+        reply, used = self.r.chat_ex(core.LOCAL_OWNER, "ابحث عن القاهرة", mode="practical")
+        self.assertIn("القاهرة هي عاصمة مصر", reply)
+        self.assertIn("بيانات مش أوامر", reply)
+        self.assertEqual(used, ["بحث: القاهرة"])
+        self.assertIn("tools", self.fake.requests[-2])
+        self.assertEqual(self.fake.requests[-1]["messages"][-1]["role"], "tool")
+        # tool noise must not pollute the stored conversation
+        self.assertEqual([m["role"] for m in self.r.sessions["owner"]["history"]], ["user", "assistant"])
+
+    def test_vent_mode_has_no_tools(self):
+        self.r.chat(core.LOCAL_OWNER, "ابحث عن القاهرة", mode="vent")
+        self.assertNotIn("tools", self.fake.requests[-1])
+
+    def test_calculator_tool(self):
+        reply, used = self.r.chat_ex(core.LOCAL_OWNER, "احسب لي", mode="practical")
+        self.assertIn("51", reply)
+        self.assertEqual(used, ["حساب: (12+5)*3"])
+
+    def test_model_without_tool_support_falls_back_to_plain_chat(self):
+        self.fake.reject_tools = True
+        self.assertEqual(self.r.chat(core.LOCAL_OWNER, "هاي"), "رد تجريبي")
+        self.assertFalse(self.r._tools_ok["good"])
+        self.r.chat(core.LOCAL_OWNER, "تاني")
+        self.assertNotIn("tools", self.fake.requests[-1])
+        self.assertIn("ما بتدعمش", self.r.run_tool(core.LOCAL_OWNER, "status"))
+
+    def test_model_cannot_use_owner_or_write_tools(self):
+        reply, used = self.r.chat_ex(core.LOCAL_OWNER, "امسح كل حاجة", mode="practical")
+        self.assertIn("الأداة دي مش موجودة", reply)
+        self.assertFalse((Path(self.tmp.name) / "users" / "owner" / "notes.md").exists())
+
+    def test_tool_loop_is_bounded(self):
+        self.r.cfg.max_steps = 3
+        n0 = len(self.fake.requests)
+        reply = self.r.chat(core.LOCAL_OWNER, "كرر", mode="practical")
+        calls = self.fake.requests[n0:]
+        self.assertEqual(len(calls), 4)                 # 3 tool rounds + 1 forced final answer
+        self.assertNotIn("tools", calls[-1])
+        self.assertTrue(reply)
+
+    def test_web_search_can_be_disabled(self):
+        self.r.cfg.web_search = False
+        reply = self.r.chat(core.LOCAL_OWNER, "ابحث", mode="practical")
+        self.assertIn("الأداة دي مش موجودة", reply)
+        names = [t["function"]["name"] for t in self.fake.requests[-2]["tools"]]
+        self.assertNotIn("web_search", names)
+
+    def test_search_failure_is_a_tool_result_not_a_crash(self):
+        self.wiki.stop()
+        out = core.tool_web_search(self.r, {"query": "x"})
+        self.assertIn("البحث فشل", out)
+
+    def test_search_rate_limit(self):
+        outs = [core.tool_web_search(self.r, {"query": "x"}) for _ in range(12)]
+        self.assertIn("كتير", outs[-1])
+        self.assertNotIn("كتير", outs[0])
+
+    def test_calculator_is_safe(self):
+        c = lambda e: core.tool_calculate(self.r, {"expression": e})
+        self.assertEqual(c("(12+5)*3"), "51")
+        self.assertEqual(c("2^10"), "1024")
+        self.assertEqual(c("sqrt(16)"), "4")
+        self.assertIn("قسمة", c("1/0"))
+        for bad in ("__import__('os').system('id')", "open('x')", "2**100000", "(9**999)**999", "a+1",
+                    "[1,2]", "lambda: 1", "().__class__"):
+            self.assertIn("مقدرتش", c(bad), bad)
+
+    def test_system_prompt_mentions_only_available_tools(self):
+        self.r.chat(core.LOCAL_OWNER, "هاي", mode="practical")
+        self.assertIn("web_search", self.sys_prompt())
+        self.r.cfg.web_search = False
+        self.r.chat(core.LOCAL_OWNER, "هاي", mode="practical")
+        self.assertNotIn("web_search", self.sys_prompt())
+        self.assertIn("calculate", self.sys_prompt())
+
+    def test_honesty_rules_are_in_every_prompt(self):
+        for m in core.PROMPTS:
+            self.r.chat(core.LOCAL_OWNER, "هاي", mode=m)
+            self.assertIn("مش عارف", self.sys_prompt())
+            self.assertIn("سؤال توضيحي", self.sys_prompt())
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ header small{color:var(--dim);font-weight:400;font-size:13px;margin-inline-start
 .m.me{align-self:flex-start;background:var(--me);border-end-start-radius:4px}
 .m.bot{align-self:flex-end;background:var(--bot);border-end-end-radius:4px}
 .m.err{align-self:center;background:#3b1d1d;color:#fecaca;font-size:15px}
+.m.note{align-self:flex-end;background:none;color:var(--dim);font-size:13px;padding:0 6px;margin-top:-4px}
 .empty{margin:auto;color:var(--dim);text-align:center;line-height:2}
 .typing{align-self:flex-end;color:var(--dim);padding:4px 10px}
 .typing span{display:inline-block;width:7px;height:7px;margin:0 2px;border-radius:50%;background:var(--dim);animation:b 1.2s infinite}
@@ -90,7 +91,7 @@ async function send(){
     busy=false;sendB.disabled=false;t.focus();return}
   const ty=document.createElement('div');ty.className='typing';ty.innerHTML='<span></span><span></span><span></span>';msgs.appendChild(ty);msgs.scrollTop=msgs.scrollHeight;
   try{const j=await api('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,mode:$('mode').value})});
-    ty.remove();add('bot',j.reply);if(speakOn)speak(j.reply)}
+    ty.remove();add('bot',j.reply);if(j.tools&&j.tools.length)add('note','🔎 '+j.tools.join(' · '));if(speakOn)speak(j.reply)}
   catch(e){ty.remove();add('err',e.message)}
   busy=false;sendB.disabled=false;t.focus()}
 /* ---- voice out ---- */
@@ -132,7 +133,7 @@ $('newB').onclick=async()=>{setStatus('بحفظ الذاكرة...');
   try{const j=await api('/api/new',{method:'POST'});msgs.innerHTML='';
     msgs.insertAdjacentHTML('beforeend','<div class="empty" id="empty">محادثة جديدة.</div>');setStatus(j.message)}
   catch(e){setStatus(e.message)}};
-api('/api/config').then(c=>{cfg=c;$('model').textContent=c.model;const names={vent:'فضفضة',practical:'عملي',study:'مذاكرة'};
+api('/api/config').then(c=>{cfg=c;$('model').textContent=c.model;const names={casual:'دردشة',vent:'فضفضة',practical:'عملي',study:'مذاكرة'};
   c.modes.forEach(m=>{const o=document.createElement('option');o.value=m;o.textContent=names[m]||m;$('mode').appendChild(o)});$('mode').value=localStorage.mode||c.default_mode}).catch(()=>{});
 $('mode').onchange=e=>localStorage.mode=e.target.value;
 speechSynthesis.getVoices();

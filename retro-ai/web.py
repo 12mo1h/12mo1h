@@ -9,6 +9,7 @@ or edge-tts (better quality, but the TEXT is sent to Microsoft).
 """
 import argparse
 import asyncio
+import hmac
 import json
 import os
 import re
@@ -31,6 +32,8 @@ PIPER_MODEL = os.environ.get("RETRO_PIPER_MODEL", "")
 EDGE_VOICE = os.environ.get("RETRO_EDGE_VOICE", "ar-EG-SalmaNeural")
 WHISPER_MODEL = os.environ.get("RETRO_WHISPER", "small")
 STT_LANG = os.environ.get("RETRO_STT_LANG", "ar")
+# Key for other interfaces (Discord bot...) that call /v1/*. Off unless >= 16 chars.
+API_KEY = os.environ.get("RETRO_API_KEY", "")
 
 retro = None
 ME = core.LOCAL_OWNER
@@ -131,14 +134,39 @@ class H(BaseHTTPRequestHandler):
         else:
             self._send(404, {"error": "not found"})
 
+    def _v1(self):
+        """Authenticated API for other interfaces. The CALLER says who the user is
+        (a plain string id); only RETRO_OWNER_ID maps to the owner."""
+        if len(API_KEY) < 16:
+            return self._send(404, {"error": "not found"})
+        auth = self.headers.get("Authorization", "")
+        if not hmac.compare_digest(auth.encode(), f"Bearer {API_KEY}".encode()):
+            return self._send(401, {"error": "unauthorized"})
+        try:
+            j = json.loads(self._body(1_000_000))
+            user = str(j["user"])
+            if self.path == "/v1/chat":
+                reply, used = retro.chat_ex(user, j["text"], j.get("mode"))
+                self._send(200, {"reply": reply, "model": retro.last_model, "tools": used})
+            elif self.path == "/v1/tool":
+                self._send(200, {"result": retro.run_tool(user, j["name"], j.get("arg", ""))})
+            else:
+                self._send(404, {"error": "not found"})
+        except core.BotError as e:
+            self._send(502, {"error": str(e)})
+        except (KeyError, ValueError, TypeError):
+            self._send(400, {"error": "طلب غلط"})
+
     def do_POST(self):
         if not self._guard():
             return
+        if self.path.startswith("/v1/"):
+            return self._v1()
         try:
             if self.path == "/api/chat":
                 j = json.loads(self._body(1_000_000))
-                reply = retro.chat(ME, j["text"], j.get("mode"))
-                self._send(200, {"reply": reply, "model": retro.last_model})
+                reply, used = retro.chat_ex(ME, j["text"], j.get("mode"))
+                self._send(200, {"reply": reply, "model": retro.last_model, "tools": used})
             elif self.path == "/api/tool":
                 j = json.loads(self._body(1_000_000))
                 self._send(200, {"result": retro.run_tool(ME, j["name"], j.get("arg", ""))})
@@ -174,6 +202,8 @@ def main():
     ap.add_argument("--port", type=int, default=8765)
     args = ap.parse_args()
     retro = core.Retro()
+    if API_KEY and len(API_KEY) < 16:
+        sys.exit("RETRO_API_KEY قصير. استخدم 16 حرف على الأقل (مثلاً: python3 -c \"import secrets;print(secrets.token_urlsafe(32))\").")
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), H)
     print(f"افتح: http://localhost:{args.port}   (Ctrl+C للإيقاف، وبيحفظ الذاكرة)")
     try:
