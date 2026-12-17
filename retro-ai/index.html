@@ -3,6 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1419">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ريترو">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>ريترو</title>
 <style>
 :root{--bg:#0f1419;--panel:#171d25;--line:#252e3a;--text:#e8edf2;--dim:#8794a3;--accent:#2dd4bf;--me:#134e4a;--bot:#1e2733;--danger:#f87171}
@@ -50,6 +57,7 @@ textarea:focus{border-color:var(--accent)}
   <select id="mode" class="ib" title="الوضع" style="width:auto;padding:0 8px"></select>
   <button class="ib" id="speakT" title="الرد بصوت">🔊</button>
   <button class="ib" id="peopleB" title="الناس اللي فاكرهم">👥</button>
+  <button class="ib" id="lockB" title="خروج" style="display:none">🔒</button>
   <button class="ib" id="newB" title="محادثة جديدة (بيحفظ الأول)">✨</button>
 </header>
 <div id="msgs"><div class="empty" id="empty">احكيلي. اكتب أو اضغط 🎤 وتكلم.<br>كلامك بيفضل على جهازك.</div></div>
@@ -78,6 +86,7 @@ function setStatus(s){statusEl.textContent=s||''}
 function add(role,text){$('empty')?.remove();const d=document.createElement('div');d.className='m '+role;d.textContent=text;msgs.appendChild(d);msgs.scrollTop=msgs.scrollHeight;return d}
 async function api(path,opt){const r=await fetch(path,opt);let j={};const ct=r.headers.get('content-type')||'';
   if(ct.includes('json'))j=await r.json();else if(r.ok)return r;
+  if(r.status===401){location.href='/login';throw new Error('لازم تسجل دخول')}
   if(!r.ok)throw new Error(j.error||('خطأ '+r.status));return j}
 function grow(){t.style.height='auto';t.style.height=Math.min(t.scrollHeight,150)+'px'}
 t.addEventListener('input',grow);
@@ -113,6 +122,7 @@ paintSpeak();
 let rec=null,chunks=[],stream=null;
 mic.onclick=async()=>{
   if(rec){rec.stop();return}
+  if(!navigator.mediaDevices||!window.isSecureContext){setStatus('المايك محتاج اتصال آمن (HTTPS). على التليفون شغّل: tailscale serve، وافتح الرابط https.');return}
   try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}
   catch(e){setStatus('المايك مش متاح: اسمح للمتصفح بالمايك.');return}
   stopSpeech();chunks=[];rec=new MediaRecorder(stream);
@@ -133,10 +143,12 @@ $('newB').onclick=async()=>{setStatus('بحفظ الذاكرة...');
   try{const j=await api('/api/new',{method:'POST'});msgs.innerHTML='';
     msgs.insertAdjacentHTML('beforeend','<div class="empty" id="empty">محادثة جديدة.</div>');setStatus(j.message)}
   catch(e){setStatus(e.message)}};
-api('/api/config').then(c=>{cfg=c;$('model').textContent=c.model;const names={casual:'دردشة',vent:'فضفضة',practical:'عملي',study:'مذاكرة',research:'بحث'};
-  c.modes.forEach(m=>{const o=document.createElement('option');o.value=m;o.textContent=names[m]||m;$('mode').appendChild(o)});$('mode').value=localStorage.mode||c.default_mode}).catch(()=>{});
+api('/api/config').then(c=>{cfg=c;if(c.auth)$('lockB').style.display='';$('model').textContent=c.model;const names={casual:'دردشة',vent:'فضفضة',practical:'عملي',study:'مذاكرة',research:'بحث',notebook:'مفكرة'};
+  ['casual','vent','practical','study','research','notebook'].filter(m=>c.modes.includes(m)).forEach(m=>{const o=document.createElement('option');o.value=m;o.textContent=names[m]||m;$('mode').appendChild(o)});$('mode').value=localStorage.mode||c.default_mode}).catch(()=>{});
 $('mode').onchange=e=>localStorage.mode=e.target.value;
 speechSynthesis.getVoices();
+$('lockB').onclick=async()=>{try{await fetch('/logout',{method:'POST'})}catch(_){}location.href='/login'};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 </script>
 </body>
 </html>

@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""Local web UI for Retro AI. Listens on 127.0.0.1 only; the person at this
-machine is the owner. (Remote access, e.g. from a phone, needs authentication
-first and is intentionally NOT enabled here.)
+"""Retro AI web UI (also installable as a phone app: PWA).
+
+Default: listens on 127.0.0.1 only; the person at this machine is the owner.
+Remote (phone): `--host 0.0.0.0` (or your Tailscale IP) REQUIRES
+  RETRO_WEB_PASSWORD   (10+ chars)  login for every request
+  RETRO_ALLOWED_HOSTS  names/IPs the browser will use, e.g. 100.64.1.2,pc.tailnet.ts.net
+The server refuses to start remote without both. See README.
 
 Voice in  (speech -> text): optional, local, needs `pip install faster-whisper`.
 Voice out (text -> speech): browser voices by default; optionally Piper (local)
@@ -10,14 +14,19 @@ or edge-tts (better quality, but the TEXT is sent to Microsoft).
 import argparse
 import asyncio
 import hmac
+import http.cookies
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
+import urllib.parse
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -34,9 +43,102 @@ WHISPER_MODEL = os.environ.get("RETRO_WHISPER", "small")
 STT_LANG = os.environ.get("RETRO_STT_LANG", "ar")
 # Key for other interfaces (Discord bot...) that call /v1/*. Off unless >= 16 chars.
 API_KEY = os.environ.get("RETRO_API_KEY", "")
+PASSWORD = os.environ.get("RETRO_WEB_PASSWORD", "")
+ALLOWED_HOSTS = {h.strip().lower() for h in os.environ.get("RETRO_ALLOWED_HOSTS", "").split(",") if h.strip()}
+COOKIE_SECURE = os.environ.get("RETRO_COOKIE_SECURE", "0") == "1"   # set to 1 behind HTTPS (tailscale serve)
+SESSION_SECONDS = 30 * 86400
+COOKIE = "retro_session"
+
+# Files served without login (nothing private in them). Whitelist = no path traversal.
+STATIC = {
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json; charset=utf-8"),
+    "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+    "/icon.svg": ("icon.svg", "image/svg+xml"),
+    "/icon-192.png": ("icon-192.png", "image/png"),
+    "/icon-512.png": ("icon-512.png", "image/png"),
+    "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
+}
+CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+       "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; "
+       "form-action 'self'; frame-ancestors 'none'")
 
 retro = None
 ME = core.LOCAL_OWNER
+
+
+def bind_error(host, password, allowed):
+    """Why this bind config is unsafe (None if fine). Remote access must never be open."""
+    loopback = host in ("127.0.0.1", "localhost", "::1")
+    if password and len(password) < 10:
+        return "RETRO_WEB_PASSWORD قصير: 10 حروف على الأقل."
+    if not loopback:
+        if not password:
+            return "وصول من برا الجهاز لازم كلمة سر: اضبط RETRO_WEB_PASSWORD (10 حروف أو أكتر)."
+        if not allowed:
+            return "حدد المواقع المسموحة في RETRO_ALLOWED_HOSTS (مثلاً 100.64.1.2,pc.tailnet.ts.net)."
+    return None
+
+
+class Auth:
+    """Password login -> random session tokens, with brute-force lockout."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.sessions = {}            # token -> expiry
+        self.fails = deque()          # timestamps of all recent failures
+        self.peer_fails = {}          # peer -> deque of timestamps
+
+    def _prune(self, now):
+        while self.fails and now - self.fails[0] > 600:
+            self.fails.popleft()
+        for p in list(self.peer_fails):
+            q = self.peer_fails[p]
+            while q and now - q[0] > 600:
+                q.popleft()
+            if not q:
+                del self.peer_fails[p]
+
+    def login(self, peer, password):
+        """-> (token or None, retry_after_seconds)"""
+        now = time.time()
+        with self.lock:
+            self._prune(now)
+            q = self.peer_fails.get(peer, deque())
+            if len(q) >= 5 or len(self.fails) >= 20:
+                oldest = q[0] if len(q) >= 5 else self.fails[0]
+                return None, max(1, int(600 - (now - oldest)))
+            if PASSWORD and hmac.compare_digest(password.encode(), PASSWORD.encode()):
+                self.peer_fails.pop(peer, None)
+                for t, exp in list(self.sessions.items()):
+                    if exp < now:
+                        del self.sessions[t]
+                if len(self.sessions) >= 20:
+                    del self.sessions[min(self.sessions, key=self.sessions.get)]
+                tok = secrets.token_urlsafe(32)
+                self.sessions[tok] = now + SESSION_SECONDS
+                return tok, 0
+            self.fails.append(now)
+            self.peer_fails.setdefault(peer, deque()).append(now)
+            return None, 0
+
+    def valid(self, token):
+        if not token:
+            return False
+        with self.lock:
+            exp = self.sessions.get(token)
+            if exp is None:
+                return False
+            if exp < time.time():
+                del self.sessions[token]
+                return False
+            return True
+
+    def drop(self, token):
+        with self.lock:
+            self.sessions.pop(token, None)
+
+
+AUTH = Auth()
 
 
 def transcribe(path):
@@ -92,7 +194,8 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def _send(self, code, body, ctype="application/json; charset=utf-8"):
+    # ---------- plumbing ----------
+    def _send(self, code, body, ctype="application/json; charset=utf-8", headers=None):
         if isinstance(body, (dict, list)):
             body = json.dumps(body, ensure_ascii=False).encode()
         elif isinstance(body, str):
@@ -101,21 +204,48 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", CSP)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
+    def _redirect(self, to):
+        self._send(302, b"", "text/plain", {"Location": to})
+
     def _guard(self):
-        """Block DNS-rebinding / cross-site requests to this local server."""
-        port = self.server.server_address[1]
-        ok_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
-        if self.headers.get("Host") not in ok_hosts:
+        """Host allow-list (stops DNS rebinding) + same-origin check (stops cross-site requests)."""
+        host = self.headers.get("Host", "")
+        try:
+            u = urllib.parse.urlsplit("//" + host)
+            name, port = (u.hostname or "").lower(), u.port
+        except ValueError:
+            name, port = "", None
+        local = name in ("127.0.0.1", "localhost") and port == self.server.server_address[1]
+        if not (local or name in ALLOWED_HOSTS):
             self._send(403, {"error": "forbidden host"})
             return False
         origin = self.headers.get("Origin")
-        if origin and origin not in {f"http://{h}" for h in ok_hosts}:
-            self._send(403, {"error": "forbidden origin"})
-            return False
+        if origin:
+            o = urllib.parse.urlsplit(origin)
+            if o.scheme not in ("http", "https") or o.netloc.lower() != host.lower():
+                self._send(403, {"error": "forbidden origin"})
+                return False
         return True
+
+    def _token(self):
+        c = http.cookies.SimpleCookie()
+        try:
+            c.load(self.headers.get("Cookie", ""))
+        except http.cookies.CookieError:
+            return ""
+        return c[COOKIE].value if COOKIE in c else ""
+
+    def _authed(self):
+        return (not PASSWORD) or AUTH.valid(self._token())
 
     def _body(self, limit):
         n = int(self.headers.get("Content-Length") or 0)
@@ -123,13 +253,29 @@ class H(BaseHTTPRequestHandler):
             raise core.BotError("الملف كبير أوي.")
         return self.rfile.read(n)
 
+    def _cookie(self, value, max_age):
+        return (f"{COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}"
+                + ("; Secure" if COOKIE_SECURE else ""))
+
+    # ---------- routes ----------
     def do_GET(self):
         if not self._guard():
             return
-        if self.path == "/":
+        path = self.path.split("?", 1)[0]
+        if path in STATIC:
+            f, ct = STATIC[path]
+            p = HERE / "static" / f
+            return self._send(200, p.read_bytes(), ct) if p.exists() else self._send(404, {"error": "not found"})
+        if path == "/login":
+            if not PASSWORD:
+                return self._redirect("/")
+            return self._send(200, (HERE / "login.html").read_bytes(), "text/html; charset=utf-8")
+        if not self._authed():
+            return self._redirect("/login") if path == "/" else self._send(401, {"error": "login required"})
+        if path == "/":
             self._send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
-        elif self.path == "/api/config":
-            self._send(200, {"tts": TTS_MODE, "model": retro.cfg.models[0],
+        elif path == "/api/config":
+            self._send(200, {"tts": TTS_MODE, "model": retro.cfg.models[0], "auth": bool(PASSWORD),
                              "modes": list(core.PROMPTS), "default_mode": core.DEFAULT_MODE})
         else:
             self._send(404, {"error": "not found"})
@@ -157,13 +303,35 @@ class H(BaseHTTPRequestHandler):
         except (KeyError, ValueError, TypeError):
             self._send(400, {"error": "طلب غلط"})
 
+    def _login(self):
+        if not PASSWORD:
+            return self._send(404, {"error": "not found"})
+        try:
+            pw = str(json.loads(self._body(10_000)).get("password", ""))
+        except (ValueError, AttributeError, core.BotError):
+            return self._send(400, {"error": "طلب غلط"})
+        tok, wait = AUTH.login(self.client_address[0], pw)
+        if tok:
+            return self._send(200, {"ok": True}, headers={"Set-Cookie": self._cookie(tok, SESSION_SECONDS)})
+        if wait:
+            return self._send(429, {"error": f"محاولات كتير غلط. جرّب بعد {wait // 60 + 1} دقيقة."},
+                              headers={"Retry-After": str(wait)})
+        self._send(401, {"error": "كلمة السر غلط."})
+
     def do_POST(self):
         if not self._guard():
             return
         if self.path.startswith("/v1/"):
             return self._v1()
+        if self.path == "/login":
+            return self._login()
+        if not self._authed():
+            return self._send(401, {"error": "login required"})
         try:
-            if self.path == "/api/chat":
+            if self.path == "/logout":
+                AUTH.drop(self._token())
+                self._send(200, {"ok": True}, headers={"Set-Cookie": self._cookie("", 0)})
+            elif self.path == "/api/chat":
                 j = json.loads(self._body(1_000_000))
                 r = retro.chat_full(ME, j["text"], j.get("mode"))
                 self._send(200, {"reply": r["reply"], "model": retro.last_model, "tools": r["used"], "sources": r["sources"]})
@@ -200,12 +368,19 @@ def main():
         pass
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--host", default="127.0.0.1",
+                    help="127.0.0.1 (default, this machine only). For a phone: 0.0.0.0 or your Tailscale IP.")
     args = ap.parse_args()
-    retro = core.Retro()
+    err = bind_error(args.host, PASSWORD, ALLOWED_HOSTS)
+    if err:
+        sys.exit(err)
     if API_KEY and len(API_KEY) < 16:
         sys.exit("RETRO_API_KEY قصير. استخدم 16 حرف على الأقل (مثلاً: python3 -c \"import secrets;print(secrets.token_urlsafe(32))\").")
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), H)
+    retro = core.Retro()
+    srv = ThreadingHTTPServer((args.host, args.port), H)
     print(f"افتح: http://localhost:{args.port}   (Ctrl+C للإيقاف، وبيحفظ الذاكرة)")
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        print(f"وصول عن بُعد شغّال على {args.host}:{args.port} بكلمة سر. استخدمه عبر Tailscale بس، ومتفتحش البورت على الإنترنت.")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
