@@ -133,7 +133,7 @@ $('newB').onclick=async()=>{setStatus('بحفظ الذاكرة...');
   try{const j=await api('/api/new',{method:'POST'});msgs.innerHTML='';
     msgs.insertAdjacentHTML('beforeend','<div class="empty" id="empty">محادثة جديدة.</div>');setStatus(j.message)}
   catch(e){setStatus(e.message)}};
-api('/api/config').then(c=>{cfg=c;$('model').textContent=c.model;const names={casual:'دردشة',vent:'فضفضة',practical:'عملي',study:'مذاكرة'};
+api('/api/config').then(c=>{cfg=c;$('model').textContent=c.model;const names={casual:'دردشة',vent:'فضفضة',practical:'عملي',study:'مذاكرة',research:'بحث'};
   c.modes.forEach(m=>{const o=document.createElement('option');o.value=m;o.textContent=names[m]||m;$('mode').appendChild(o)});$('mode').value=localStorage.mode||c.default_mode}).catch(()=>{});
 $('mode').onchange=e=>localStorage.mode=e.target.value;
 speechSynthesis.getVoices();

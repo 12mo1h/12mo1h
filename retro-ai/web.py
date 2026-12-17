@@ -146,8 +146,8 @@ class H(BaseHTTPRequestHandler):
             j = json.loads(self._body(1_000_000))
             user = str(j["user"])
             if self.path == "/v1/chat":
-                reply, used = retro.chat_ex(user, j["text"], j.get("mode"))
-                self._send(200, {"reply": reply, "model": retro.last_model, "tools": used})
+                r = retro.chat_full(user, j["text"], j.get("mode"))
+                self._send(200, {"reply": r["reply"], "model": retro.last_model, "tools": r["used"], "sources": r["sources"]})
             elif self.path == "/v1/tool":
                 self._send(200, {"result": retro.run_tool(user, j["name"], j.get("arg", ""))})
             else:
@@ -165,8 +165,8 @@ class H(BaseHTTPRequestHandler):
         try:
             if self.path == "/api/chat":
                 j = json.loads(self._body(1_000_000))
-                reply, used = retro.chat_ex(ME, j["text"], j.get("mode"))
-                self._send(200, {"reply": reply, "model": retro.last_model, "tools": used})
+                r = retro.chat_full(ME, j["text"], j.get("mode"))
+                self._send(200, {"reply": r["reply"], "model": retro.last_model, "tools": r["used"], "sources": r["sources"]})
             elif self.path == "/api/tool":
                 j = json.loads(self._body(1_000_000))
                 self._send(200, {"result": retro.run_tool(ME, j["name"], j.get("arg", ""))})
