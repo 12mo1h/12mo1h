@@ -19,6 +19,18 @@ class Fake:
         self.fail = set()
         self.update_reply = None   # override the memory-update answer
         self.reject_tools = False  # behave like a model without tool support
+        self.embed_calls = []
+
+    @staticmethod
+    def bow(text):
+        """Deterministic bag-of-words 'embedding' so retrieval can be tested without a model."""
+        import zlib
+        from notebook import norm
+        v = [0.0] * 64
+        for t in re.findall(r"\w+", norm(text)):
+            if len(t) > 1:
+                v[zlib.crc32(t.encode()) % 64] += 1.0
+        return v
 
     def start(self):
         outer = self
@@ -39,6 +51,11 @@ class Fake:
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/embed":
+                    if body["model"] in outer.fail:
+                        return self._send(404, {"error": "model not found"})
+                    outer.embed_calls.append(len(body["input"]))
+                    return self._send(200, {"embeddings": [outer.bow(t) for t in body["input"]]})
                 outer.requests.append(body)
                 if body["model"] in outer.fail:
                     return self._send(404, {"error": "model not found"})
@@ -70,6 +87,8 @@ class Fake:
                 if last["role"] == "tool":
                     return self._send(200, {"message": {"role": "assistant", "content": "حسب الأداة: " + last["content"][:300]}})
                 first = msgs[0]["content"]
+                if "من المصادر بس" in first:
+                    return self._send(200, {"message": {"role": "assistant", "content": "حسب الملف [1]. وكمان [9]."}})
                 if "حدّث الملف" in first:
                     if outer.update_reply is not None:
                         out = outer.update_reply
@@ -402,6 +421,8 @@ class CoreTests(Base):
 
     def test_honesty_rules_are_in_every_prompt(self):
         for m in core.PROMPTS:
+            if m == "notebook":
+                continue            # needs a selected notebook: covered in test_notebook.py
             self.r.chat(core.LOCAL_OWNER, "هاي", mode=m)
             self.assertIn("مش عارف", self.sys_prompt())
             self.assertIn("سؤال توضيحي", self.sys_prompt())
