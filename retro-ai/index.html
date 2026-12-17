@@ -147,6 +147,7 @@ api('/api/config').then(c=>{cfg=c;if(c.auth)$('lockB').style.display='';$('model
   ['casual','vent','practical','study','research','notebook'].filter(m=>c.modes.includes(m)).forEach(m=>{const o=document.createElement('option');o.value=m;o.textContent=names[m]||m;$('mode').appendChild(o)});$('mode').value=localStorage.mode||c.default_mode}).catch(()=>{});
 $('mode').onchange=e=>localStorage.mode=e.target.value;
 speechSynthesis.getVoices();
+if(window.RetroApp){const g=document.createElement('button');g.textContent='⚙';g.title='تغيير السيرفر';g.style.cssText='background:none;border:0;color:inherit;font-size:18px;cursor:pointer';g.onclick=()=>RetroApp.changeServer();$('lockB').parentNode.insertBefore(g,$('lockB'))}
 $('lockB').onclick=async()=>{try{await fetch('/logout',{method:'POST'})}catch(_){}location.href='/login'};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 </script>
