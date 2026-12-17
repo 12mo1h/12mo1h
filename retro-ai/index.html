@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>صاحبي</title>
+<title>ريترو</title>
 <style>
 :root{--bg:#0f1419;--panel:#171d25;--line:#252e3a;--text:#e8edf2;--dim:#8794a3;--accent:#2dd4bf;--me:#134e4a;--bot:#1e2733;--danger:#f87171}
 *{box-sizing:border-box}
@@ -45,7 +45,8 @@ textarea:focus{border-color:var(--accent)}
 </head>
 <body>
 <header>
-  <h1>صاحبي <small id="model"></small></h1>
+  <h1>ريترو <small id="model"></small></h1>
+  <select id="mode" class="ib" title="الوضع" style="width:auto;padding:0 8px"></select>
   <button class="ib" id="speakT" title="الرد بصوت">🔊</button>
   <button class="ib" id="peopleB" title="الناس اللي فاكرهم">👥</button>
   <button class="ib" id="newB" title="محادثة جديدة (بيحفظ الأول)">✨</button>
@@ -84,8 +85,11 @@ sendB.onclick=send;
 async function send(){
   const text=t.value.trim();if(!text||busy)return;
   busy=true;sendB.disabled=true;t.value='';grow();add('me',text);setStatus('');
+  if(text.startsWith('/')){const sp=text.indexOf(' ');const name=sp<0?text.slice(1):text.slice(1,sp);const arg=sp<0?'':text.slice(sp+1);
+    try{const j=await api('/api/tool',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,arg})});add('bot',j.result)}catch(e){add('err',e.message)}
+    busy=false;sendB.disabled=false;t.focus();return}
   const ty=document.createElement('div');ty.className='typing';ty.innerHTML='<span></span><span></span><span></span>';msgs.appendChild(ty);msgs.scrollTop=msgs.scrollHeight;
-  try{const j=await api('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
+  try{const j=await api('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,mode:$('mode').value})});
     ty.remove();add('bot',j.reply);if(speakOn)speak(j.reply)}
   catch(e){ty.remove();add('err',e.message)}
   busy=false;sendB.disabled=false;t.focus()}
@@ -121,14 +125,16 @@ mic.onclick=async()=>{
     catch(e){setStatus(e.message)}};
   rec.start();mic.classList.add('rec');mic.textContent='⏹';setStatus('بسمعك... اضغط ⏹ لما تخلّص')};
 /* ---- people / new ---- */
-async function loadPeople(){const j=await api('/api/people');$('people').textContent=j.people}
+async function loadPeople(){const j=await api('/api/tool',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'people'})});$('people').textContent=j.result}
 $('peopleB').onclick=async()=>{await loadPeople();$('drawer').classList.add('open')};
 $('closeD').onclick=()=>$('drawer').classList.remove('open');
 $('newB').onclick=async()=>{setStatus('بحفظ الذاكرة...');
   try{const j=await api('/api/new',{method:'POST'});msgs.innerHTML='';
     msgs.insertAdjacentHTML('beforeend','<div class="empty" id="empty">محادثة جديدة.</div>');setStatus(j.message)}
   catch(e){setStatus(e.message)}};
-api('/api/config').then(c=>{cfg=c;$('model').textContent=c.model}).catch(()=>{});
+api('/api/config').then(c=>{cfg=c;$('model').textContent=c.model;const names={vent:'فضفضة',practical:'عملي',study:'مذاكرة'};
+  c.modes.forEach(m=>{const o=document.createElement('option');o.value=m;o.textContent=names[m]||m;$('mode').appendChild(o)});$('mode').value=localStorage.mode||c.default_mode}).catch(()=>{});
+$('mode').onchange=e=>localStorage.mode=e.target.value;
 speechSynthesis.getVoices();
 </script>
 </body>

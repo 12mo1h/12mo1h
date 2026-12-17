@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Local web UI for the friend bot. Listens on 127.0.0.1 only.
+"""Local web UI for Retro AI. Listens on 127.0.0.1 only; the person at this
+machine is the owner. (Remote access, e.g. from a phone, needs authentication
+first and is intentionally NOT enabled here.)
 
 Voice in  (speech -> text): optional, local, needs `pip install faster-whisper`.
 Voice out (text -> speech): browser voices by default; optionally Piper (local)
@@ -12,30 +14,26 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import friend
+import core
 
 HERE = Path(__file__).parent
-LOCK = threading.Lock()
 STT_LOCK = threading.Lock()
 _stt = None
 
-TTS_MODE = os.environ.get("FRIEND_BOT_TTS", "browser")  # browser | piper | edge
-PIPER_MODEL = os.environ.get("FRIEND_BOT_PIPER_MODEL", "")
-EDGE_VOICE = os.environ.get("FRIEND_BOT_EDGE_VOICE", "ar-EG-SalmaNeural")
-WHISPER_MODEL = os.environ.get("FRIEND_BOT_WHISPER", "small")
-STT_LANG = os.environ.get("FRIEND_BOT_STT_LANG", "ar")
+TTS_MODE = os.environ.get("RETRO_TTS", "browser")  # browser | piper | edge
+PIPER_MODEL = os.environ.get("RETRO_PIPER_MODEL", "")
+EDGE_VOICE = os.environ.get("RETRO_EDGE_VOICE", "ar-EG-SalmaNeural")
+WHISPER_MODEL = os.environ.get("RETRO_WHISPER", "small")
+STT_LANG = os.environ.get("RETRO_STT_LANG", "ar")
 
-history = []
-args = None
-
-
-def new_history():
-    return [{"role": "system", "content": friend.SYSTEM.format(people=friend.load_people())}]
+retro = None
+ME = core.LOCAL_OWNER
 
 
 def transcribe(path):
@@ -43,7 +41,7 @@ def transcribe(path):
     try:
         from faster_whisper import WhisperModel
     except ImportError:
-        raise friend.BotError("الصوت لسه مش متفعّل. شغّل: pip install faster-whisper (مرة واحدة) وأعد تشغيل البرنامج.")
+        raise core.BotError("الصوت لسه مش متفعّل. شغّل: pip install faster-whisper (مرة واحدة) وأعد تشغيل البرنامج.")
     with STT_LOCK:
         if _stt is None:
             _stt = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8")
@@ -62,36 +60,35 @@ def speak(text):
     if TTS_MODE == "piper":
         exe = shutil.which("piper")
         if not exe or not PIPER_MODEL:
-            raise friend.BotError("Piper مش متظبط: نزّله وحدد FRIEND_BOT_PIPER_MODEL على ملف الصوت .onnx")
+            raise core.BotError("Piper مش متظبط: نزّله وحدد RETRO_PIPER_MODEL على ملف الصوت .onnx")
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "o.wav"
             p = subprocess.run([exe, "--model", PIPER_MODEL, "--output_file", str(out)],
                                input=text.encode(), capture_output=True, timeout=120)
             if p.returncode != 0 or not out.exists():
-                raise friend.BotError("Piper فشل: " + p.stderr.decode(errors="ignore")[-300:])
+                raise core.BotError("Piper فشل: " + p.stderr.decode(errors="ignore")[-300:])
             return out.read_bytes(), "audio/wav"
     if TTS_MODE == "edge":
         try:
             import edge_tts
         except ImportError:
-            raise friend.BotError("محتاج: pip install edge-tts (ملحوظة: النص بيتبعت لمايكروسوفت)")
+            raise core.BotError("محتاج: pip install edge-tts (ملحوظة: النص بيتبعت لمايكروسوفت)")
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "o.mp3"
             try:
                 asyncio.run(edge_tts.Communicate(text, EDGE_VOICE).save(str(out)))
             except Exception as e:  # network etc.
-                raise friend.BotError(f"edge-tts فشل: {e}")
+                raise core.BotError(f"edge-tts فشل: {e}")
             return out.read_bytes(), "audio/mpeg"
-    raise friend.BotError("الصوت من السيرفر مش مفعّل (المتصفح هو اللي بيتكلم).")
+    raise core.BotError("الصوت من السيرفر مش مفعّل (المتصفح هو اللي بيتكلم).")
 
 
 class H(BaseHTTPRequestHandler):
-    server_version = "friend"
+    server_version = "retro"
 
     def log_message(self, *a):
         pass
 
-    # --- helpers ---
     def _send(self, code, body, ctype="application/json; charset=utf-8"):
         if isinstance(body, (dict, list)):
             body = json.dumps(body, ensure_ascii=False).encode()
@@ -120,19 +117,17 @@ class H(BaseHTTPRequestHandler):
     def _body(self, limit):
         n = int(self.headers.get("Content-Length") or 0)
         if n > limit:
-            raise friend.BotError("الملف كبير أوي.")
+            raise core.BotError("الملف كبير أوي.")
         return self.rfile.read(n)
 
-    # --- routes ---
     def do_GET(self):
         if not self._guard():
             return
         if self.path == "/":
             self._send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
         elif self.path == "/api/config":
-            self._send(200, {"tts": TTS_MODE, "model": args.model})
-        elif self.path == "/api/people":
-            self._send(200, {"people": friend.load_people()})
+            self._send(200, {"tts": TTS_MODE, "model": retro.cfg.models[0],
+                             "modes": list(core.PROMPTS), "default_mode": core.DEFAULT_MODE})
         else:
             self._send(404, {"error": "not found"})
 
@@ -141,27 +136,14 @@ class H(BaseHTTPRequestHandler):
             return
         try:
             if self.path == "/api/chat":
-                text = json.loads(self._body(1_000_000))["text"].strip()
-                if not text:
-                    return self._send(400, {"error": "فاضي"})
-                with LOCK:
-                    history.append({"role": "user", "content": text})
-                    try:
-                        reply = friend.chat(args.model, history, args.ctx)
-                    except friend.BotError:
-                        history.pop()
-                        raise
-                    history.append({"role": "assistant", "content": reply})
-                self._send(200, {"reply": reply})
-            elif self.path == "/api/save":
-                with LOCK:
-                    msg = friend.save_memory(args.model, args.ctx, history)
-                self._send(200, {"message": msg, "people": friend.load_people()})
+                j = json.loads(self._body(1_000_000))
+                reply = retro.chat(ME, j["text"], j.get("mode"))
+                self._send(200, {"reply": reply, "model": retro.last_model})
+            elif self.path == "/api/tool":
+                j = json.loads(self._body(1_000_000))
+                self._send(200, {"result": retro.run_tool(ME, j["name"], j.get("arg", ""))})
             elif self.path == "/api/new":
-                with LOCK:
-                    msg = friend.save_memory(args.model, args.ctx, history)
-                    history[:] = new_history()
-                self._send(200, {"message": msg})
+                self._send(200, {"message": retro.new_conversation(ME)})
             elif self.path == "/api/transcribe":
                 data = self._body(50_000_000)
                 ctype = self.headers.get("Content-Type", "")
@@ -172,31 +154,35 @@ class H(BaseHTTPRequestHandler):
                     text = transcribe(str(p))
                 self._send(200, {"text": text})
             elif self.path == "/api/speak":
-                text = json.loads(self._body(1_000_000))["text"]
-                audio, mime = speak(text)
+                audio, mime = speak(json.loads(self._body(1_000_000))["text"])
                 self._send(200, audio, mime)
             else:
                 self._send(404, {"error": "not found"})
-        except friend.BotError as e:
+        except core.BotError as e:
             self._send(502, {"error": str(e)})
-        except (KeyError, ValueError):
+        except (KeyError, ValueError, TypeError):
             self._send(400, {"error": "طلب غلط"})
 
 
 def main():
-    global args
+    global retro
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default=os.environ.get("FRIEND_BOT_MODEL", "qwen2.5:7b"))
-    ap.add_argument("--ctx", type=int, default=8192)
     ap.add_argument("--port", type=int, default=8765)
     args = ap.parse_args()
-    history[:] = new_history()
+    retro = core.Retro()
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), H)
     print(f"افتح: http://localhost:{args.port}   (Ctrl+C للإيقاف، وبيحفظ الذاكرة)")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
-        print("\n" + friend.save_memory(args.model, args.ctx, history))
+        try:
+            print("\n" + retro.new_conversation(ME))
+        except core.BotError as e:
+            print("\nما اتحفظتش الذاكرة:", e)
 
 
 if __name__ == "__main__":

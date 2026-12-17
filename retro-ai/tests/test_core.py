@@ -1,0 +1,262 @@
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import core  # noqa: E402
+
+
+class Fake:
+    """A fake Ollama: records requests, can fail chosen models, can return garbage."""
+    def __init__(self):
+        self.requests = []
+        self.fail = set()
+        self.update_reply = None   # override the memory-update answer
+
+    def start(self):
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                self._send(200, {"models": [{"name": "good"}]})
+
+            def _send(self, code, obj):
+                b = json.dumps(obj).encode()
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                outer.requests.append(body)
+                if body["model"] in outer.fail:
+                    return self._send(404, {"error": "model not found"})
+                first = body["messages"][0]["content"]
+                if "حدّث الملف" in first:
+                    if outer.update_reply is not None:
+                        out = outer.update_reply
+                    else:
+                        old = first.split("# الملف الحالي")[1].split("# الكلام الجديد")[0]
+                        heads = re.findall(r"^## .+$", old, flags=re.M)
+                        out = "\n".join(heads + ["## أحمد", "- علاقته بيا: زميل شغل"]) + "\n"
+                else:
+                    out = "رد تجريبي"
+                self._send(200, {"message": {"role": "assistant", "content": out}})
+
+        self.srv = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        return f"127.0.0.1:{self.srv.server_address[1]}"
+
+    def stop(self, close=True):
+        self.srv.shutdown()
+        if close:
+            self.srv.server_close()
+
+
+class CoreTests(unittest.TestCase):
+    def setUp(self):
+        self.fake = Fake()
+        host = self.fake.start()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = {"RETRO_DIR": self.tmp.name, "OLLAMA_HOST": host, "RETRO_MODELS": "good",
+                    "RETRO_OWNER_ID": "111", "RETRO_TIMEOUT": "10"}
+        self._old = {k: os.environ.get(k) for k in self.env}
+        os.environ.update(self.env)
+        self.r = core.Retro()
+
+    def tearDown(self):
+        self.fake.stop()
+        self.tmp.cleanup()
+        for k, v in self._old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def sys_prompt(self):
+        return self.fake.requests[-1]["messages"][0]["content"]
+
+    # ---- identity ----
+    def test_owner_mapping_and_no_escalation(self):
+        rs = self.r.resolve_user
+        self.assertEqual(rs(core.LOCAL_OWNER), "owner")
+        self.assertEqual(rs("111"), "owner")            # owner's Discord id
+        self.assertEqual(rs(111), "owner")
+        self.assertEqual(rs("local"), "u_local")        # text can NOT fake local
+        self.assertEqual(rs("owner"), "u_owner")        # nor the internal name
+        self.assertNotEqual(rs("222"), "owner")
+
+    def test_path_traversal_is_neutralised(self):
+        uid = self.r.resolve_user("../../etc/passwd")
+        self.assertRegex(uid, r"^u_[0-9A-Za-z_-]+$")
+        self.assertNotIn("/", uid)
+        self.assertNotIn("..", uid)
+
+    # ---- permissions ----
+    def test_owner_only_tools(self):
+        self.assertIn("Ollama", self.r.run_tool(core.LOCAL_OWNER, "status"))
+        self.assertIn("Ollama", self.r.run_tool("111", "status"))
+        with self.assertRaises(core.BotError):
+            self.r.run_tool("222", "status")
+        with self.assertRaises(core.BotError):
+            self.r.run_tool("owner", "status")           # string "owner" is not the owner
+        with self.assertRaises(core.BotError):
+            self.r.run_tool(core.LOCAL_OWNER, "nope")
+
+    def test_help_hides_owner_commands_from_others(self):
+        self.assertIn("status", self.r.run_tool(core.LOCAL_OWNER, "help"))
+        self.assertNotIn("status", self.r.run_tool("222", "help"))
+
+    # ---- memory isolation ----
+    def test_others_do_not_see_owner_memory(self):
+        self.r._write(self.r._people_path("owner"), "## سر\n- معلومة خاصة\n")
+        self.r.chat(core.LOCAL_OWNER, "اهلا")
+        self.assertIn("معلومة خاصة", self.sys_prompt())
+        self.r.chat("222", "احكيلي عن صاحبك")
+        self.assertNotIn("معلومة خاصة", self.sys_prompt())
+        self.assertNotIn("سر", self.sys_prompt().split("اللي تعرفه")[-1])
+
+    def test_non_owner_has_no_long_term_memory_by_default(self):
+        self.r.chat("222", "اهلا")
+        self.assertFalse((Path(self.tmp.name) / "users" / "u_222" / "log.jsonl").exists())
+        with self.assertRaises(core.BotError):
+            self.r.run_tool("222", "remember", "x")
+        self.assertIn("مش متفعّلة", self.r.run_tool("222", "people"))
+
+    # ---- model fallback ----
+    def test_fallback_model(self):
+        self.r.cfg.models = ["bad", "good"]
+        self.fake.fail = {"bad"}
+        self.assertEqual(self.r.chat(core.LOCAL_OWNER, "هاي"), "رد تجريبي")
+        self.assertEqual(self.r.last_model, "good")
+
+    def test_all_models_fail_keeps_history_clean(self):
+        self.fake.fail = {"good"}
+        with self.assertRaises(core.BotError):
+            self.r.chat(core.LOCAL_OWNER, "هاي")
+        self.assertEqual(self.r.sessions["owner"]["history"], [])
+
+    def test_ollama_down_gives_clear_error(self):
+        self.fake.stop(close=True)          # port closed: connection refused
+        with self.assertRaises(core.BotError) as cm:
+            self.r.chat(core.LOCAL_OWNER, "هاي")
+        self.assertIn("Ollama", str(cm.exception))
+        self.assertEqual(self.r.sessions["owner"]["history"], [])
+        self.assertIn("مش شغّال", self.r.run_tool(core.LOCAL_OWNER, "status"))
+
+    def test_hung_model_times_out_with_clear_error(self):
+        self.fake.stop(close=False)         # port open but nobody answers
+        self.r.cfg.timeout = 1
+        with self.assertRaises(core.BotError) as cm:
+            self.r.chat(core.LOCAL_OWNER, "هاي")
+        self.assertIn("اتأخر", str(cm.exception))
+
+    # ---- context ----
+    def test_history_is_trimmed_and_starts_with_user(self):
+        self.r.cfg.max_messages = 4
+        for i in range(8):
+            self.r.chat(core.LOCAL_OWNER, f"رسالة {i}")
+        msgs = self.fake.requests[-1]["messages"]
+        self.assertLessEqual(len(msgs), 5)
+        self.assertEqual(msgs[0]["role"], "system")
+        self.assertEqual(msgs[1]["role"], "user")
+        self.assertEqual(msgs[-1]["content"], "رسالة 7")
+
+    def test_context_is_remembered_within_conversation(self):
+        self.r.chat(core.LOCAL_OWNER, "اسمي كريم")
+        self.r.chat(core.LOCAL_OWNER, "اسمي ايه؟")
+        contents = [m["content"] for m in self.fake.requests[-1]["messages"]]
+        self.assertIn("اسمي كريم", contents)
+
+    # ---- modes ----
+    def test_modes(self):
+        self.r.chat(core.LOCAL_OWNER, "هاي", mode="practical")
+        self.assertIn("مساعد عملي", self.sys_prompt())
+        self.r.chat(core.LOCAL_OWNER, "هاي", mode="study")
+        self.assertIn("مدرّس", self.sys_prompt())
+        with self.assertRaises(core.BotError):
+            self.r.chat(core.LOCAL_OWNER, "هاي", mode="evil")
+        self.assertIn("study", self.r.run_tool(core.LOCAL_OWNER, "mode"))
+
+    # ---- long-term memory ----
+    def test_save_memory_log_and_backup(self):
+        self.r.chat(core.LOCAL_OWNER, "أحمد زميلي خد فكرتي")
+        msg = self.r.run_tool(core.LOCAL_OWNER, "save")
+        self.assertIn("اتحدّث", msg)
+        d = Path(self.tmp.name) / "users" / "owner"
+        self.assertIn("## أحمد", (d / "people.md").read_text(encoding="utf-8"))
+        self.assertTrue((d / "people.md.bak").exists())
+        lines = (d / "log.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(json.loads(lines[0])["role"], "user")
+        self.assertIn("مفيش كلام جديد", self.r.run_tool(core.LOCAL_OWNER, "save"))
+
+    def test_second_save_only_sends_new_messages(self):
+        self.r.chat(core.LOCAL_OWNER, "الرسالة الأولى")
+        self.r.run_tool(core.LOCAL_OWNER, "save")
+        self.r.chat(core.LOCAL_OWNER, "الرسالة التانية")
+        self.r.run_tool(core.LOCAL_OWNER, "save")
+        upd = self.fake.requests[-1]["messages"][0]["content"]
+        self.assertIn("الرسالة التانية", upd.split("# الكلام الجديد")[1])
+        self.assertNotIn("الرسالة الأولى", upd.split("# الكلام الجديد")[1])
+
+    def test_mangled_update_is_rejected(self):
+        p = self.r._people_path("owner")
+        self.r._write(p, "## سارة\n- أخت\n")
+        self.r.chat(core.LOCAL_OWNER, "هاي")
+        self.fake.update_reply = "hello I am not markdown"
+        self.assertIn("مشبوه", self.r.run_tool(core.LOCAL_OWNER, "save"))
+        self.assertEqual(p.read_text(encoding="utf-8"), "## سارة\n- أخت\n")
+
+    def test_update_that_drops_a_person_is_rejected(self):
+        p = self.r._people_path("owner")
+        old = "## سارة\n- أخت وعايشة في إسكندرية من سنين طويلة\n## كريم\n- صاحب قديم من الجامعة\n"
+        self.r._write(p, old)
+        self.r.chat(core.LOCAL_OWNER, "هاي")
+        self.fake.update_reply = "## سارة\n- أخت وعايشة في إسكندرية من سنين طويلة وزيادة\n## كريم2\n- صاحب قديم من الجامعة\n"
+        self.assertIn("مشبوه", self.r.run_tool(core.LOCAL_OWNER, "save"))
+        self.assertEqual(p.read_text(encoding="utf-8"), old)
+
+    def test_remember_and_forget(self):
+        self.r.run_tool(core.LOCAL_OWNER, "remember", "كريم بيحب الكورة")
+        self.r.chat(core.LOCAL_OWNER, "هاي")
+        self.assertIn("كريم بيحب الكورة", self.sys_prompt())
+        self.r._write(self.r._people_path("owner"), "## أحمد\n- زميل\n\n## سارة\n- أخت\n")
+        self.assertIn("مسحت", self.r.run_tool(core.LOCAL_OWNER, "forget", "أحمد"))
+        txt = self.r.read_people("owner")
+        self.assertNotIn("أحمد", txt)
+        self.assertIn("سارة", txt)
+        self.assertIn("مسحت", self.r.run_tool(core.LOCAL_OWNER, "forget", "الكورة"))
+        self.assertNotIn("الكورة", self.r._notes("owner"))
+        self.assertIn("ملقتش", self.r.run_tool(core.LOCAL_OWNER, "forget", "مش موجود"))
+
+    def test_braces_in_memory_do_not_break_prompt(self):
+        self.r._write(self.r._people_path("owner"), "## x\n- {people} {common} {0}\n")
+        self.r.chat(core.LOCAL_OWNER, "هاي")   # must not raise
+        self.assertIn("{0}", self.sys_prompt())
+
+    def test_files_are_private(self):
+        self.r.chat(core.LOCAL_OWNER, "هاي")
+        d = Path(self.tmp.name) / "users" / "owner"
+        self.assertEqual(oct(d.stat().st_mode & 0o777), "0o700")
+        self.assertEqual(oct((d / "log.jsonl").stat().st_mode & 0o777), "0o600")
+
+    def test_custom_tool_registration(self):
+        self.r.register_tool("montage", lambda c, u, a: "ok " + a, owner_only=True, doc="x")
+        self.assertEqual(self.r.run_tool(core.LOCAL_OWNER, "montage", "go"), "ok go")
+        with self.assertRaises(core.BotError):
+            self.r.run_tool("222", "montage", "go")
+
+
+if __name__ == "__main__":
+    unittest.main()
