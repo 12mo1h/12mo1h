@@ -31,6 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import core
+import panel as panel_mod
 
 HERE = Path(__file__).parent
 STT_LOCK = threading.Lock()
@@ -63,6 +64,7 @@ CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 
        "form-action 'self'; frame-ancestors 'none'")
 
 retro = None
+PANEL = panel_mod.Panel()
 ME = core.LOCAL_OWNER
 
 
@@ -257,6 +259,22 @@ class H(BaseHTTPRequestHandler):
         return (f"{COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}"
                 + ("; Secure" if COOKIE_SECURE else ""))
 
+    def _panel(self, method):
+        """Bot control panel, shown inside Retro AI. Caller already passed _guard and _authed."""
+        path = self.path
+        if path == "/panel":
+            return self._redirect("/panel/")
+        inner = path[len("/panel"):] or "/"
+        body = b""
+        if method in ("POST", "PUT"):
+            body = self._body(panel_mod.MAX_BODY)
+        try:
+            status, ctype, data = PANEL.forward(method, inner, body, self.headers.get("Content-Type"),
+                                                self.headers.get("Accept"))
+        except panel_mod.PanelError as e:
+            return self._send(502, {"error": str(e)})
+        self._send(status, data, ctype)
+
     # ---------- routes ----------
     def do_GET(self):
         if not self._guard():
@@ -271,12 +289,15 @@ class H(BaseHTTPRequestHandler):
                 return self._redirect("/")
             return self._send(200, (HERE / "login.html").read_bytes(), "text/html; charset=utf-8")
         if not self._authed():
-            return self._redirect("/login") if path == "/" else self._send(401, {"error": "login required"})
+            return self._redirect("/login") if path in ("/", "/panel", "/panel/") else self._send(401, {"error": "login required"})
+        if path == "/panel" or path.startswith("/panel/"):
+            return self._panel("GET")
         if path == "/":
             self._send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
         elif path == "/api/config":
             self._send(200, {"tts": TTS_MODE, "model": retro.cfg.models[0], "auth": bool(PASSWORD),
-                             "modes": list(core.PROMPTS), "default_mode": core.DEFAULT_MODE})
+                             "modes": list(core.PROMPTS), "default_mode": core.DEFAULT_MODE,
+                             "panel": PANEL.enabled})
         else:
             self._send(404, {"error": "not found"})
 
@@ -327,6 +348,8 @@ class H(BaseHTTPRequestHandler):
             return self._login()
         if not self._authed():
             return self._send(401, {"error": "login required"})
+        if self.path.startswith("/panel/"):
+            return self._panel("POST")
         try:
             if self.path == "/logout":
                 AUTH.drop(self._token())
@@ -360,6 +383,22 @@ class H(BaseHTTPRequestHandler):
             self._send(400, {"error": "طلب غلط"})
 
 
+    def _panel_only(self, method):
+        if not self._guard():
+            return
+        if not self._authed():
+            return self._send(401, {"error": "login required"})
+        if self.path.startswith("/panel/"):
+            return self._panel(method)
+        self._send(404, {"error": "not found"})
+
+    def do_PUT(self):
+        self._panel_only("PUT")
+
+    def do_DELETE(self):
+        self._panel_only("DELETE")
+
+
 def main():
     global retro
     try:
@@ -381,6 +420,14 @@ def main():
     print(f"افتح: http://localhost:{args.port}   (Ctrl+C للإيقاف، وبيحفظ الذاكرة)")
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         print(f"وصول عن بُعد شغّال على {args.host}:{args.port} بكلمة سر. استخدمه عبر Tailscale بس، ومتفتحش البورت على الإنترنت.")
+    if PANEL.enabled:
+        print("لوحة البوت: http://localhost:%d/panel/ (بتشتغل أول ما تفتحها)" % args.port)
+    import atexit, signal
+    atexit.register(PANEL.stop)  # never leave the bot panel running after Retro AI stops
+    try:
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    except (ValueError, OSError):
+        pass
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

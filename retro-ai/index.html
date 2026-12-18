@@ -57,6 +57,7 @@ textarea:focus{border-color:var(--accent)}
   <select id="mode" class="ib" title="الوضع" style="width:auto;padding:0 8px"></select>
   <button class="ib" id="speakT" title="الرد بصوت">🔊</button>
   <button class="ib" id="peopleB" title="الناس اللي فاكرهم">👥</button>
+  <a class="ib" id="panelB" href="/panel/" title="لوحة البوت" style="display:none;text-decoration:none">🛠</a>
   <button class="ib" id="lockB" title="خروج" style="display:none">🔒</button>
   <button class="ib" id="newB" title="محادثة جديدة (بيحفظ الأول)">✨</button>
 </header>
@@ -143,7 +144,7 @@ $('newB').onclick=async()=>{setStatus('بحفظ الذاكرة...');
   try{const j=await api('/api/new',{method:'POST'});msgs.innerHTML='';
     msgs.insertAdjacentHTML('beforeend','<div class="empty" id="empty">محادثة جديدة.</div>');setStatus(j.message)}
   catch(e){setStatus(e.message)}};
-api('/api/config').then(c=>{cfg=c;if(c.auth)$('lockB').style.display='';$('model').textContent=c.model;const names={casual:'دردشة',vent:'فضفضة',practical:'عملي',study:'مذاكرة',research:'بحث',notebook:'مفكرة'};
+api('/api/config').then(c=>{cfg=c;if(c.auth)$('lockB').style.display='';if(c.panel)$('panelB').style.display='';$('model').textContent=c.model;const names={casual:'دردشة',vent:'فضفضة',practical:'عملي',study:'مذاكرة',research:'بحث',notebook:'مفكرة'};
   ['casual','vent','practical','study','research','notebook'].filter(m=>c.modes.includes(m)).forEach(m=>{const o=document.createElement('option');o.value=m;o.textContent=names[m]||m;$('mode').appendChild(o)});$('mode').value=localStorage.mode||c.default_mode}).catch(()=>{});
 $('mode').onchange=e=>localStorage.mode=e.target.value;
 speechSynthesis.getVoices();

@@ -1,0 +1,91 @@
+--- a/dashboard/server.py	2026-11-08 16:03:02.000000000 +0000
++++ b/dashboard/server.py	2026-12-18 08:11:26.326398296 +0000
+@@ -4,6 +4,7 @@
+ """
+ 
+ import asyncio
++import hmac
+ import logging
+ import os
+ from typing import Optional
+@@ -16,7 +17,7 @@
+ 
+ logger = logging.getLogger("retro.dashboard.server")
+ 
+-DEFAULT_DASHBOARD_HOST = os.environ.get("RETRO_DASHBOARD_HOST") or os.environ.get("HOST") or "0.0.0.0"
++DEFAULT_DASHBOARD_HOST = os.environ.get("RETRO_DASHBOARD_HOST") or "127.0.0.1"
+ DEFAULT_DASHBOARD_PORT = 8000
+ PORT_ENV_VAR = "RETRO_DASHBOARD_PORT"
+ 
+@@ -54,7 +55,33 @@
+     auth_manager = AuthManager(database)
+     api = DashboardAPI(database, auth_manager)
+ 
+-    app = web.Application()
++    # Hosted mode: Retro AI shows this panel at /panel/ behind ITS login and passes a per-run secret.
++    # Then this server accepts only requests carrying that secret, has no login of its own, and the
++    # page loads its files and API calls under the /panel prefix.
++    hosted_secret = os.environ.get("RETRO_PANEL_SECRET", "")
++    panel_base = os.environ.get("RETRO_PANEL_BASE", "").rstrip("/") if hosted_secret else ""
++    middlewares = []
++    if hosted_secret:
++        if len(hosted_secret) < 16:
++            raise RuntimeError("RETRO_PANEL_SECRET must be at least 16 characters.")
++
++        @web.middleware
++        async def gate(request, handler):
++            given = request.headers.get("X-Retro-Panel", "")
++            if not hmac.compare_digest(given.encode(), hosted_secret.encode()):
++                return web.json_response({"error": "forbidden"}, status=403)
++            return await handler(request)
++
++        async def login_is_retro_ai(request):
++            return web.json_response({"error": "Login is handled by Retro AI."}, status=404)
++
++        middlewares.append(gate)
++        api.get_current_session = lambda request: {"username": "owner", "csrf_token": "hosted"}
++        api.verify_csrf = lambda request, session: None
++        api.handle_login = login_is_retro_ai
++        api.handle_change_password = login_is_retro_ai
++
++    app = web.Application(middlewares=middlewares)
+     app["db"] = database
+     app["auth"] = auth_manager
+     app["api"] = api
+@@ -70,6 +97,12 @@
+         if os.path.exists(index_file):
+             with open(index_file, "r", encoding="utf-8") as f:
+                 content = f.read()
++            if panel_base:
++                content = content.replace('"/static/', '"' + panel_base + '/static/')
++                content = content.replace(
++                    '<script src="' + panel_base + '/static/app.js">',
++                    '<script>window.PANEL_BASE=' + repr(panel_base) + ';</script>\n  <script src="' + panel_base + '/static/app.js">',
++                )
+             return web.Response(text=content, content_type="text/html")
+         return web.Response(text="<h1>RetroAI Dashboard loading...</h1>", content_type="text/html")
+ 
+--- a/dashboard/static/app.js	2026-11-05 19:53:56.000000000 +0000
++++ b/dashboard/static/app.js	2026-12-18 08:11:26.330252885 +0000
+@@ -367,7 +367,7 @@
+   }
+   options.headers = headers;
+ 
+-  const res = await fetch(path, options);
++  const res = await fetch((window.PANEL_BASE || "") + path, options);
+   if (res.status === 401 && path !== "/api/auth/me" && path !== "/api/auth/login") {
+     state.user = null;
+     stopOverviewPolling();
+@@ -462,6 +462,12 @@
+   }
+ }
+ 
++if (window.PANEL_BASE) {
++  document.addEventListener("DOMContentLoaded", () => {
++    document.querySelectorAll('[onclick="handleLogout()"]').forEach((b) => b.remove());
++  });
++}
++
+ async function handleLogout() {
+   try {
+     await api("/api/auth/logout", { method: "POST" });
