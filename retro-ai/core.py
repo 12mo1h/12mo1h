@@ -38,10 +38,24 @@ class _LocalOwner:
 LOCAL_OWNER = _LocalOwner()
 
 
-COMMON = """- افهم قصدي من الكلام حتى لو الصياغة مش مباشرة أو فيها غلط إملائي أو عامية. ما تردّش ردود محفوظة.
+COMMON = """- ردّ دايمًا بالعربي المصري، حتى لو رسالتي كلمة واحدة زي «سلام». ممنوع تكتب بأي لغة أو حروف تانية (عبري، صيني، روسي...) إلا لو طلبت ترجمة أو كتبت أنا بيها.
+- افهم قصدي من الكلام حتى لو الصياغة مش مباشرة أو فيها غلط إملائي أو عامية. ما تردّش ردود محفوظة.
 - لو سؤالي ناقص أو غامض، اسأل سؤال توضيحي واحد قصير بدل ما تخمّن.
 - كن صادق في اللي تعرفه واللي ما تعرفوش: لو مش متأكد قول «مش متأكد» بوضوح، ولو مش عارف قول «مش عارف». ما تألفش معلومة أو رقم أو اسم أو رابط.
 - لو السؤال بصيغة مختلفة لكن تعرف الإجابة، جاوب."""
+
+_FOREIGN = re.compile("[\u0590-\u05FF\u0400-\u04FF\u0E00-\u0E7F\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]")
+_REPLY_ARABIC = "تنبيه: ردّك الأخير فيه حروف من لغة غريبة. أعد الرد بالعربي المصري بس، بنفس المعنى، من غير أي لغة تانية."
+
+
+def _strip_foreign(reply):
+    return re.sub(r"\s{2,}", " ", _FOREIGN.sub("", reply)).strip() or "مقدرتش أرد بالعربي المرة دي، قولها تاني."
+
+
+def foreign_script(reply, user_text):
+    """True when the reply uses a script (Hebrew, CJK, Cyrillic, Thai...) the user never used."""
+    return bool(_FOREIGN.search(reply)) and not _FOREIGN.search(user_text)
+
 
 TOOL_DESC = {
     "web_search": "web_search (لأي حاجة حديثة أو أخبار أو معلومة مش متأكد منها)",
@@ -723,6 +737,11 @@ class Retro:
                     calls = m.get("tool_calls") or []
                     if not calls or not allow:
                         reply = (m.get("content") or "").strip()
+                        if foreign_script(reply, text):      # small models sometimes drift to another language
+                            fix = self._call_msg(msgs + [{"role": "assistant", "content": reply},
+                                                         {"role": "user", "content": _REPLY_ARABIC}], None, cfg["temp"])
+                            again = (fix.get("content") or "").strip()
+                            reply = again if again and not foreign_script(again, text) else _strip_foreign(reply)
                         break
                     msgs.append({"role": "assistant", "content": m.get("content") or "", "tool_calls": calls})
                     for c in calls:

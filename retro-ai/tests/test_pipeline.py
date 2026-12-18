@@ -201,6 +201,23 @@ class PipelineTests(Base):
             self.r.run_tool(core.LOCAL_OWNER, "depth", "turbo")
 
 
+class LanguageGuardTests(Base):
+    def test_hebrew_reply_is_retried_in_arabic(self):
+        r = core.Retro()
+        out = r.chat_full(core.LOCAL_OWNER, "هيبرو سلام", mode="casual")["reply"]
+        self.assertEqual(out, "أهلاً يا صاحبي")
+
+    def test_foreign_script_detection(self):
+        self.assertTrue(core.foreign_script("שלום", "سلام"))
+        self.assertTrue(core.foreign_script("你好 يا صاحبي", "ازيك"))
+        self.assertFalse(core.foreign_script("שלום", "שלום"))      # user wrote it, fine
+        self.assertFalse(core.foreign_script("اهلا hello", "سلام"))
+        self.assertEqual(core._strip_foreign("שלום اهلا"), "اهلا")
+
+    def test_prompt_demands_egyptian_arabic(self):
+        self.assertIn("ردّ دايمًا بالعربي المصري", core.COMMON)
+
+
 class ProviderTests(Base):
     def test_ddg_parser_and_unwrapping(self):
         html = ('<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fx%3Fa%3D1&rut=z">  عنوان   كبير </a>'

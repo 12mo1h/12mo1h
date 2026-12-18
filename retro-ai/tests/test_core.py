@@ -89,6 +89,10 @@ class Fake:
                 if last["role"] == "tool":
                     return self._send(200, {"message": {"role": "assistant", "content": "حسب الأداة: " + last["content"][:300]}})
                 first = msgs[0]["content"]
+                if last["content"].startswith("تنبيه: ردّك الأخير"):
+                    return self._send(200, {"message": {"role": "assistant", "content": "أهلاً يا صاحبي"}})
+                if last["role"] == "user" and last["content"].startswith("هيبرو"):
+                    return self._send(200, {"message": {"role": "assistant", "content": "שלום 😊"}})
                 if last["role"] == "user" and last["content"].startswith("استخرج خطة بحث"):
                     outer.plans.append(last["content"])
                     return self._send(200, {"message": {"role": "assistant",
