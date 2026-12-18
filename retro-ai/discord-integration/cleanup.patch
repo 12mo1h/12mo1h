@@ -1,0 +1,488 @@
+diff --git a/dashboard/README.md b/dashboard/README.md
+index d51ab3d..3674faf 100644
+--- a/dashboard/README.md
++++ b/dashboard/README.md
+@@ -20,13 +20,7 @@ The **RetroAI Local Control Panel** is a professional, modern web dashboard for
+ 
+ ## 🚀 Launch Instructions
+ 
+-### Option A: Unified Launcher (Recommended)
+-Starts **both** the Discord Bot and the Web Dashboard together in a single process:
+-```bash
+-python run_all.py
+-```
+-
+-### Option B: Standalone Dashboard Launcher
++### Standalone Dashboard Launcher (normally started by Retro AI)
+ Starts **only** the web dashboard (ideal for configuring rules and settings when Discord is not running):
+ ```bash
+ python run_dashboard.py
+diff --git a/dashboard/api.py b/dashboard/api.py
+index a3efdd8..b3ef3c5 100644
+--- a/dashboard/api.py
++++ b/dashboard/api.py
+@@ -149,7 +149,7 @@ class DashboardAPI:
+         """Resolves live or cached concurrency statistics safely without raising exceptions."""
+         is_online = bool(bot_status.get("is_online", False))
+ 
+-        # 1. Try in-memory bridge reference first (run_all.py mode)
++        # 1. Try in-memory bridge reference first (same-process mode)
+         bridge = request.app.get("bridge") if hasattr(request, "app") else None
+         if bridge and hasattr(bridge, "get_concurrency_stats"):
+             try:
+diff --git a/dashboard/architecture.md b/dashboard/architecture.md
+deleted file mode 100644
+index 0de8ee8..0000000
+--- a/dashboard/architecture.md
++++ /dev/null
+@@ -1,115 +0,0 @@
+-# RetroAI Local Web Control Panel — System Architecture
+-
+-## 1. Architectural Overview
+-
+-The RetroAI Control Panel is engineered with a decoupled, non-invasive architecture. It bridges Discord Gateway events and owner administration through a concurrent, SQLite-backed persistence layer operating in Write-Ahead Logging (WAL) mode.
+-
+-```
+-                      +------------------------------------+
+-                      |           Owner's Browser          |
+-                      |   http://127.0.0.1:8000 (RTL/LTR)  |
+-                      +-----------------+------------------+
+-                                        │ (HTTP / JSON REST)
+-                                        ▼
+-                      +------------------------------------+
+-                      |       aiohttp Web Server (App)     |
+-                      |   Auth / CSRF / REST API Handlers  |
+-                      +-----------------+------------------+
+-                                        │
+-                                        ▼
+-+-----------------------------------------------------------------------------------+
+-|               Shared SQLite Persistence Layer (data/dashboard.db)                 |
+-|  - Settings  - Auto Responses  - Command Policies  - Activity Logs  - Heartbeat   |
+-+-----------------------------------------------------------------------------------+
+-                                        ▲
+-                                        │ (Read/Write Heartbeat & Rules)
+-                      +-----------------+------------------+
+-                      |         DashboardBridge            |
+-                      +-----------------+------------------+
+-                                        │
+-                                        ▼
+-                      +------------------------------------+
+-                      |       RetroDiscordBot Client       |
+-                      |  - Gateway Events (on_message)     |
+-                      |  - Slash Commands (/speak, /retro) |
+-                      |  - Voice Synthesis & Playback      |
+-                      |  - core/retro_ai.py (Knowledge)    |
+-                      +------------------------------------+
+-```
+-
+----
+-
+-## 2. Process & Execution Models
+-
+-The control panel supports two complementary operational modes:
+-
+-### 2.1 Mode A: Unified Single-Process Mode (`python run_all.py`)
+-- Both the Discord Bot (`RetroDiscordBot`) and the Web Dashboard (`aiohttp.web.Application`) run inside a single `asyncio` event loop.
+-- **Benefits:**
+-  - Zero duplicate bot connections or processes.
+-  - Zero IPC overhead.
+-  - Minimal RAM footprint (< 80 MB total).
+-  - Single terminal command to manage the entire bot system.
+-
+-### 2.2 Mode B: Standalone Web Dashboard Mode (`python run_dashboard.py`)
+-- The web server runs independently on `http://127.0.0.1:8000`.
+-- The bot can run separately (`python run_discord.py`).
+-- **Communication:**
+-  - Synchronized entirely through `data/dashboard.db`.
+-  - The bot emits a periodic heartbeat every 10 seconds.
+-  - The dashboard reads the heartbeat to display online/offline status, latency, guild name, member count, and cached roles.
+-  - If the bot process is stopped, the dashboard automatically transitions to "Offline" status after 30 seconds without crashing or fabricating information.
+-
+----
+-
+-## 3. Database Schema Design (`data/dashboard.db`)
+-
+-All tables use SQLite WAL mode for non-blocking concurrent reads and writes:
+-
+-### 3.1 `settings`
+-Key-value configuration for bot prefix, default language, global auto-response toggle, global cooldowns, and rate limits.
+-
+-### 3.2 `auto_responses`
+-Stores automated message trigger rules:
+-- `id` (INTEGER PRIMARY KEY)
+-- `trigger_phrase` (TEXT): Search string or pattern.
+-- `response_text` (TEXT): Text to send upon trigger match.
+-- `match_mode` (TEXT): `exact`, `contains`, `starts_with`, `regex`.
+-- `is_case_sensitive` (INTEGER): 0 or 1.
+-- `cooldown_seconds` (INTEGER): Per-channel cooldown.
+-- `allowed_channels`, `allowed_roles`, `ignored_roles` (JSON arrays of IDs).
+-- `priority` (INTEGER): Order of execution (higher priority evaluated first).
+-- `is_enabled` (INTEGER): Enable/disable toggle.
+-
+-### 3.3 `command_policies`
+-Gating rules for Discord commands (`/join`, `/leave`, `/retro`, `/speak`, `/stop`):
+-- `command_name` (TEXT PRIMARY KEY)
+-- `is_enabled` (INTEGER): On/off switch.
+-- `cooldown_seconds` (INTEGER): Per-user cooldown.
+-- `allowed_roles` (JSON array of role IDs).
+-- `allowed_channels` (JSON array of channel IDs).
+-
+-### 3.4 `activity_logs`
+-Structured audit logs:
+-- `event_type`: `bot`, `command`, `auto_response`, `security`, `config`, `error`.
+-- `severity`: `INFO`, `WARNING`, `ERROR`.
+-- `message`: Log text (with automatic token/credential redaction).
+-- `details_json`: Contextual metadata.
+-
+-### 3.5 `bot_heartbeat`
+-Single-row state representation written by the active Discord client:
+-- `is_running`, `guild_id`, `guild_name`, `member_count`, `ping_ms`, `voice_connected`, `voice_channel_name`, `last_heartbeat`, `roles_cache_json`, `channels_cache_json`.
+-
+-### 3.6 `auth_users` & `auth_sessions`
+-Local authentication records with PBKDF2 hashes, salts, session tokens, and CSRF tokens.
+-
+----
+-
+-## 4. Security Architecture
+-
+-1. **Localhost Isolation:** Binds strictly to `127.0.0.1`.
+-2. **PBKDF2 Password Hashing:** 600,000 SHA-256 iterations with cryptographically random salt.
+-3. **Session Cookies:** `HttpOnly`, `SameSite=Lax`, `Path=/`, 256-bit entropy.
+-4. **CSRF Validation:** Mutating API endpoints require `X-CSRF-Token` header.
+-5. **Fail-Safe Bot Bridge:** If the dashboard database encounters an issue, the bot client safely falls back to standard execution without crashing Discord connections.
+-6. **Redaction Engine:** Regex scrubber strips Discord bot tokens, passwords, and sensitive keys from log output and API responses.
+diff --git a/dashboard/requirements.md b/dashboard/requirements.md
+deleted file mode 100644
+index 22acbe8..0000000
+--- a/dashboard/requirements.md
++++ /dev/null
+@@ -1,63 +0,0 @@
+-# RetroAI Local Web Control Panel — Technical Requirements
+-
+-## 1. Environment & Architecture Requirements
+-- **Runtime:** Python 3.10+ (tested on Python 3.12).
+-- **Network Interface:** Localhost only (`127.0.0.1:8000`). Public network exposure (`0.0.0.0`) is disabled by default.
+-- **Dependencies:**
+-  - `aiohttp` $\ge$ 3.8.0 (Async HTTP server and client, already present in project).
+-  - `discord.py` $\ge$ 2.0.0 (Discord Gateway and Application Commands, already present).
+-  - `sqlite3` (Python standard library).
+-  - `hashlib`, `secrets`, `asyncio`, `json`, `logging` (Python standard library).
+-  - **Zero external cloud services, external databases, or paid subscriptions required.**
+-
+----
+-
+-## 2. Security & Access Control Requirements
+-1. **Local Authentication:**
+-   - Password-protected access for the bot owner.
+-   - Initial bootstrap password generated on first run and saved in `data/.dashboard_token`.
+-   - Passwords hashed using PBKDF2-HMAC-SHA256 with 600,000 iterations and 32-byte salt.
+-   - Session tokens (256-bit cryptographically random) stored in HTTP-only, SameSite=Lax cookies.
+-2. **CSRF Protection:**
+-   - Cryptographically random CSRF tokens issued per session.
+-   - All state-modifying requests (`POST`, `PUT`, `DELETE`) require the `X-CSRF-Token` header.
+-3. **Secret Redaction:**
+-   - `DISCORD_TOKEN`, API keys, passwords, and authorization headers are strictly redacted from activity logs, JSON API responses, and HTML views.
+-4. **Execution Boundaries:**
+-   - No arbitrary Python code execution, no shell execution, and no arbitrary file path reading.
+-
+----
+-
+-## 3. Discord Integration & Anti-Conflict Guarantees
+-1. **Single Client Guarantee:**
+-   - The dashboard never instantiates a second Discord bot client.
+-   - Heartbeat and metadata synchronization occur through shared SQLite storage (`data/dashboard.db`).
+-2. **Fail-Closed Policy Preservation:**
+-   - All single-guild restrictions (`DISCORD_ALLOWED_GUILD_ID`) and channel allowlists remain strictly enforced.
+-3. **Auto-Response Loop Protection:**
+-   - Messages sent by bots or webhooks (`message.author.bot == True`) are ignored.
+-   - Direct messages (DMs) are rejected.
+-   - Per-rule and per-channel cooldowns prevent spam.
+-4. **Discord Permission Respect:**
+-   - Administrator permissions can never be granted through the dashboard.
+-   - Guild roles and permissions are retrieved read-only from the connected Discord client.
+-
+----
+-
+-## 4. Knowledge Engine Governance
+-1. **Default Schema Invariant:**
+-   - Schema 1.0 remains the production default.
+-   - Schema 2.0 remains opt-in only.
+-2. **Curated Knowledge Protection:**
+-   - Curated knowledge files (`data/knowledge.json` and `data/retroai_knowledge_merged.json`) are strictly protected from modification or deletion via the dashboard.
+-3. **Learned Overlay Separation:**
+-   - User-taught entries are stored separately in `data/learned_knowledge.json`.
+-   - Cannot overwrite curated keys.
+-
+----
+-
+-## 5. User Interface Specifications
+-1. **Design System:** Professional dark-mode theme (`#0b0f19`, `#0f172a`, `#1e293b`, `#38bdf8`, `#10b981`, `#ef4444`).
+-2. **Bilingual Support:** Complete English (LTR) and Arabic (RTL) interface with instant switching and persistent choice.
+-3. **Responsive Layout:** Works smoothly on desktop and mobile screens.
+-4. **Zero CDN Dependencies:** Pure CSS and Vanilla JS with no external fonts, icons, or framework scripts needed.
+diff --git a/main.py b/main.py
+index 18f0b8f..35d948f 100644
+--- a/main.py
++++ b/main.py
+@@ -1,18 +1,7 @@
+-"""
+-Main Entrypoint for RetroAI Bot Deployment (Bot-Hosting / Pterodactyl / Cloud Hosts).
+-Automatically executed by default Python container runners.
+-Supports running:
+-- Unified Mode (Discord Bot + Web Dashboard concurrently in 1 process): default or RUN_MODE=all
+-- Discord-Only Mode (Saves memory if dashboard not needed): RUN_MODE=discord
+-"""
++"""Entrypoint for hosts that auto-run main.py: starts the Discord bot only.
++The control panel lives inside Retro AI (see discord-integration/README)."""
+ 
+-import os
++import run_discord
+ 
+ if __name__ == "__main__":
+-    mode = os.environ.get("RUN_MODE", "discord").lower()
+-    if mode == "all":
+-        import run_all
+-        run_all.main()
+-    else:
+-        import run_discord
+-        run_discord.main()
++    run_discord.main()
+diff --git a/package_bot_hosting.py b/package_bot_hosting.py
+deleted file mode 100644
+index d031908..0000000
+--- a/package_bot_hosting.py
++++ /dev/null
+@@ -1,119 +0,0 @@
+-"""
+-Automated Packager for Bot-Hosting (bot-hosting.net) & Cloud Deployment.
+-Creates an ultra-lightweight, production-ready .zip archive by stripping:
+-- 315MB of Windows FFmpeg binaries (tools/ffmpeg/)
+-- Cache files (__pycache__, .pytest_cache)
+-- Development tests, audits, and audio caches
+-Outputs a tiny (~2MB) zip ready for 1-click upload.
+-"""
+-
+-import os
+-import sys
+-import zipfile
+-
+-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+-OUTPUT_ZIP = os.path.join(os.path.dirname(BASE_DIR), "RetroAI_BotHosting.zip")
+-
+-# State the running bot writes on the host. Shipping the local copies would overwrite the host's
+-# settings, expenses, warnings, backups and everything members taught Retro every time the zip is extracted.
+-RUNTIME_STATE = {
+-    os.path.join("data", "dashboard.db"),
+-    os.path.join("data", ".dashboard_token"),
+-    os.path.join("data", "learned_knowledge.json"),
+-}
+-
+-EXCLUDE_DIRS = {
+-    ".pytest_cache",
+-    "__pycache__",
+-    "audit",
+-    "tests",
+-    "docs",
+-    "scratch",
+-    ".git",
+-    "ffmpeg",
+-    "cookies",
+-    # Local tooling and notes, never needed on the host
+-    ".claude",
+-    ".agents",
+-    ".playwright",
+-    "node_modules",
+-    "council",
+-}
+-
+-EXCLUDE_EXTENSIONS = {
+-    ".pyc",
+-    ".pyo",
+-    ".pyd",
+-    ".bak",
+-}
+-
+-EXCLUDE_FILES = {
+-    "voice_listener.py",
+-    "stt_service.py",
+-    "qjs",
+-    "server_icon.png",
+-    # Local editor and tooling files
+-    "package.json",
+-    "package-lock.json",
+-    "skills-lock.json",
+-}
+-
+-
+-def should_include_file(root: str, filename: str) -> bool:
+-    rel_path = os.path.relpath(os.path.join(root, filename), BASE_DIR)
+-    parts = rel_path.split(os.sep)
+-
+-    # Exclude directories
+-    for p in parts:
+-        if p in EXCLUDE_DIRS:
+-            return False
+-
+-    # Exclude specific heavy/temp extensions
+-    _, ext = os.path.splitext(filename)
+-    if ext.lower() in EXCLUDE_EXTENSIONS:
+-        return False
+-
+-    if filename in EXCLUDE_FILES:
+-        return False
+-
+-    if rel_path in RUNTIME_STATE or filename.endswith(("-wal", "-shm")):
+-        return False
+-
+-    # The voice cache is rebuilt on the host
+-    if "voice_cache" in parts:
+-        return False
+-
+-    # Exclude zip itself
+-    if filename.endswith(".zip"):
+-        return False
+-
+-    return True
+-
+-
+-def create_package():
+-    target_zip = OUTPUT_ZIP
+-    print(f"[*] Packaging RetroAI for Bot-Hosting deployment...")
+-    print(f"[*] Base directory: {BASE_DIR}")
+-    print(f"[*] Output archive: {target_zip}")
+-
+-    total_files = 0
+-    with zipfile.ZipFile(target_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+-        for root, dirs, files in os.walk(BASE_DIR):
+-            # Modify dirs in-place to skip excluded directories
+-            dirs[:] = [d for d in dirs if d not in EXCLUDE_DIRS]
+-
+-            for file in files:
+-                if should_include_file(root, file):
+-                    file_path = os.path.join(root, file)
+-                    arc_name = os.path.relpath(file_path, BASE_DIR)
+-                    zf.write(file_path, arc_name)
+-                    total_files += 1
+-
+-    size_mb = os.path.getsize(target_zip) / (1024 * 1024)
+-    print(f"[+] Successfully created package with {total_files} files!")
+-    print(f"[+] Archive Size: {size_mb:.2f} MB (Optimized for Bot-Hosting 256MB limit)")
+-    return target_zip, size_mb
+-
+-
+-if __name__ == "__main__":
+-    create_package()
+diff --git a/run_all.py b/run_all.py
+deleted file mode 100644
+index af58e1b..0000000
+--- a/run_all.py
++++ /dev/null
+@@ -1,108 +0,0 @@
+-"""
+-RetroAI Unified Process Launcher (Discord Bot + Local Control Panel).
+-Runs both the Discord Bot client and the aiohttp Web Dashboard concurrently
+-within a single asyncio event loop. Zero duplicate bot clients.
+-
+-Usage:
+-    python run_all.py
+-"""
+-
+-import asyncio
+-import logging
+-import os
+-import sys
+-
+-from aiohttp import web
+-
+-from core.discord.bot import create_retro_bot
+-from core.discord.config import DiscordConfig, DiscordConfigError
+-from dashboard.auth import TOKEN_FILE_PATH
+-from dashboard.db import DashboardDB
+-from dashboard.server import (
+-    DEFAULT_DASHBOARD_HOST,
+-    DEFAULT_DASHBOARD_PORT,
+-    create_app,
+-    get_dashboard_port,
+-)
+-
+-HOST = DEFAULT_DASHBOARD_HOST
+-PORT = DEFAULT_DASHBOARD_PORT
+-logger = logging.getLogger("retro.unified")
+-
+-
+-async def async_main():
+-    # 0. Validate dashboard port configuration
+-    try:
+-        resolved_port = get_dashboard_port()
+-    except ValueError as err:
+-        logger.critical("Configuration error: %s", err)
+-        print(f"[-] Configuration error: {err}", file=sys.stderr)
+-        sys.exit(1)
+-
+-    # 1. Initialize Shared Database
+-    db = DashboardDB()
+-
+-    # 2. Setup Discord Bot Client Configuration
+-    bot = None
+-    try:
+-        config = DiscordConfig.from_env()
+-        bot = create_retro_bot(config)
+-    except DiscordConfigError as err:
+-        logger.warning(
+-            "Discord configuration incomplete (%s). Running dashboard in standalone mode.", err
+-        )
+-        print(f"⚠️  Discord Bot startup skipped: {err}")
+-
+-    # 3. Setup Web Dashboard Server
+-    app = create_app(db=db)
+-    if bot and getattr(bot, "bridge", None):
+-        app["bridge"] = bot.bridge
+-
+-    runner = web.AppRunner(app)
+-    await runner.setup()
+-    site = web.TCPSite(runner, host=HOST, port=resolved_port)
+-    await site.start()
+-
+-    print("=" * 65)
+-    print("      RETROAI UNIFIED LAUNCHER (DISCORD BOT + DASHBOARD)        ")
+-    print("=" * 65)
+-    print(f"[*] Dashboard running at: http://{HOST}:{resolved_port}")
+-    if os.path.exists(TOKEN_FILE_PATH):
+-        print(f"[*] Credentials file:    {TOKEN_FILE_PATH}")
+-    if bot:
+-        print("[*] Starting Discord Bot Client...")
+-    else:
+-        print("[*] Dashboard running in standalone mode (No Discord Bot token configured).")
+-    print("=" * 65)
+-
+-    if not bot:
+-        # Keep web dashboard running even if bot token is not configured
+-        while True:
+-            await asyncio.sleep(3600)
+-
+-    # 4. Run Both Concurrently
+-    try:
+-        await bot.start(bot.config.token)
+-    except KeyboardInterrupt:
+-        logger.info("Termination requested.")
+-    finally:
+-        logger.info("Shutting down bot and dashboard server...")
+-        if not bot.is_closed():
+-            await bot.close()
+-        await runner.cleanup()
+-
+-
+-def main():
+-    logging.basicConfig(
+-        level=logging.INFO,
+-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+-    )
+-    try:
+-        asyncio.run(async_main())
+-    except KeyboardInterrupt:
+-        print("\n[*] Clean shutdown complete.")
+-        sys.exit(0)
+-
+-
+-if __name__ == "__main__":
+-    main()
