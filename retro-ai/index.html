@@ -3,155 +3,437 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f1419">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="ريترو">
+<meta name="theme-color" content="#f2f4f8">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>ريترو</title>
 <style>
-:root{--bg:#0f1419;--panel:#171d25;--line:#252e3a;--text:#e8edf2;--dim:#8794a3;--accent:#2dd4bf;--me:#134e4a;--bot:#1e2733;--danger:#f87171}
+/* Layout: a side menu (start edge) + one calm conversation column. Cool-grey paper, navy ink,
+   and ONE vermilion accent that only marks actions and focus. Fonts are bundled (no outside requests). */
+@font-face{font-family:Plex;font-weight:400;font-display:swap;src:url(/fonts/plex-ar-400.woff2) format("woff2");unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F}
+@font-face{font-family:Plex;font-weight:500;font-display:swap;src:url(/fonts/plex-ar-500.woff2) format("woff2");unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F}
+@font-face{font-family:Plex;font-weight:600;font-display:swap;src:url(/fonts/plex-ar-600.woff2) format("woff2");unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F}
+@font-face{font-family:Plex;font-weight:400 500;font-display:swap;src:url(/fonts/plex-lat-400.woff2) format("woff2");unicode-range:U+0000-00FF,U+2000-206F}
+@font-face{font-family:Plex;font-weight:600;font-display:swap;src:url(/fonts/plex-lat-600.woff2) format("woff2");unicode-range:U+0000-00FF,U+2000-206F}
+:root{
+  --bg:#f2f4f8; --surface:#ffffff; --side:#e8ecf3; --ink:#16202e; --muted:#5b6a7d; --line:#d9e0ea;
+  --accent:#d9482b; --on-accent:#ffffff; --accent-soft:#fbe7e1; --me:#e2e8f2;
+  --danger:#b42318; --danger-soft:#fdeceb; --warn:#7a4d00; --warn-soft:#fff2d1; --ok:#1f8a5b;
+  --shadow:0 1px 2px rgba(22,32,46,.06),0 8px 24px rgba(22,32,46,.07);
+  --font:Plex,"IBM Plex Sans Arabic","Noto Sans Arabic","Segoe UI",Tahoma,system-ui,sans-serif;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0f141d; --surface:#171e2a; --side:#121824; --ink:#e7ecf3; --muted:#93a1b5; --line:#263247;
+  --accent:#ff7a59; --on-accent:#2a0d05; --accent-soft:#3a1d15; --me:#212c3d;
+  --danger:#ff8f84; --danger-soft:#3a1b19; --warn:#f2c46b; --warn-soft:#33270d; --ok:#4cc38a;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.35); color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f141d; --surface:#171e2a; --side:#121824; --ink:#e7ecf3; --muted:#93a1b5; --line:#263247;
+  --accent:#ff7a59; --on-accent:#2a0d05; --accent-soft:#3a1d15; --me:#212c3d;
+  --danger:#ff8f84; --danger-soft:#3a1b19; --warn:#f2c46b; --warn-soft:#33270d; --ok:#4cc38a;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.35); color-scheme:dark}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--text);font-family:"Segoe UI","Noto Sans Arabic",Tahoma,system-ui,sans-serif;display:flex;flex-direction:column;font-size:17px}
-header{display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line);padding-top:max(10px,env(safe-area-inset-top))}
-header h1{font-size:19px;margin:0;flex:1}
-header small{color:var(--dim);font-weight:400;font-size:13px;margin-inline-start:8px}
-.ib{background:none;border:1px solid var(--line);color:var(--text);border-radius:10px;min-width:42px;height:42px;font-size:18px;cursor:pointer}
-.ib:hover{border-color:var(--accent)} .ib.on{background:var(--accent);color:#04201d;border-color:var(--accent)}
-#msgs{flex:1;overflow-y:auto;padding:16px 14px;display:flex;flex-direction:column;gap:10px;scroll-behavior:smooth}
-.m{max-width:min(82%,640px);padding:10px 14px;border-radius:16px;line-height:1.7;white-space:pre-wrap;word-break:break-word}
-.m.me{align-self:flex-start;background:var(--me);border-end-start-radius:4px}
-.m.bot{align-self:flex-end;background:var(--bot);border-end-end-radius:4px}
-.m.err{align-self:center;background:#3b1d1d;color:#fecaca;font-size:15px}
-.m.note{align-self:flex-end;background:none;color:var(--dim);font-size:13px;padding:0 6px;margin-top:-4px}
-.empty{margin:auto;color:var(--dim);text-align:center;line-height:2}
-.typing{align-self:flex-end;color:var(--dim);padding:4px 10px}
-.typing span{display:inline-block;width:7px;height:7px;margin:0 2px;border-radius:50%;background:var(--dim);animation:b 1.2s infinite}
-.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}
-@keyframes b{0%,60%,100%{opacity:.25;transform:none}30%{opacity:1;transform:translateY(-4px)}}
-footer{padding:10px 12px;background:var(--panel);border-top:1px solid var(--line);padding-bottom:max(10px,env(safe-area-inset-bottom))}
-.row{display:flex;gap:8px;align-items:flex-end}
-textarea{flex:1;resize:none;max-height:150px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:11px 14px;font:inherit;line-height:1.5;outline:none}
-textarea:focus{border-color:var(--accent)}
-#mic,#send{width:48px;height:48px;border-radius:50%;border:none;font-size:20px;cursor:pointer;flex:none}
-#send{background:var(--accent);color:#04201d} #send:disabled{opacity:.4}
-#mic{background:var(--bot);color:var(--text);border:1px solid var(--line)}
-#mic.rec{background:var(--danger);color:#fff;animation:p 1.2s infinite}
-@keyframes p{0%{box-shadow:0 0 0 0 #f8717188}100%{box-shadow:0 0 0 14px #f8717100}}
-.opts{display:flex;gap:16px;margin-top:8px;color:var(--dim);font-size:14px;flex-wrap:wrap}
-.opts label{display:flex;gap:6px;align-items:center;cursor:pointer}
-#status{min-height:18px;color:var(--dim);font-size:14px;margin-top:6px}
-#drawer{position:fixed;inset:0 auto 0 0;width:min(420px,92vw);background:var(--panel);border-inline-end:1px solid var(--line);transform:translateX(-105%);transition:.25s;z-index:5;display:flex;flex-direction:column}
-[dir=rtl] #drawer{inset:0 0 0 auto;transform:translateX(105%);border-inline-end:none;border-inline-start:1px solid var(--line)}
-#drawer.open{transform:none}
-#drawer h2{margin:0;padding:14px;font-size:17px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}
-#people{flex:1;overflow:auto;padding:14px;white-space:pre-wrap;line-height:1.8;font-size:15px}
+body{background:var(--bg);color:var(--ink);font-family:var(--font);font-size:16px;line-height:1.7;-webkit-text-size-adjust:100%}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0}
+svg.i{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:8px}
+[hidden]{display:none!important}
+
+#app{height:100%;display:grid;grid-template-columns:300px minmax(0,1fr)}
+main{display:flex;flex-direction:column;min-width:0;height:100%;background:var(--bg)}
+
+/* ---- side menu ---- */
+#side{background:var(--side);border-inline-end:1px solid var(--line);display:flex;flex-direction:column;gap:14px;padding:18px 14px;overflow-y:auto}
+.brand{display:flex;align-items:center;gap:12px;padding:0 6px}
+.brand img{width:40px;height:40px;border-radius:11px}
+.brand b{display:block;font-size:19px;font-weight:600;line-height:1.2}
+.live{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px}
+.live i{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.live.ok i{background:var(--ok)} .live.bad i{background:var(--danger)}
+.new{display:flex;align-items:center;justify-content:center;gap:8px;min-height:46px;border-radius:12px;background:var(--accent);color:var(--on-accent);font-weight:600}
+.new:hover{filter:brightness(1.06)}
+.group{display:flex;flex-direction:column;gap:4px}
+.group h2{margin:0 8px 6px;font-size:12.5px;font-weight:500;color:var(--muted);letter-spacing:.02em}
+.mode{display:flex;width:100%;align-items:center;gap:12px;min-height:48px;padding:8px 12px;border-radius:12px;text-align:start;color:var(--ink)}
+.mode:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.mode[aria-checked="true"]{background:var(--surface);box-shadow:var(--shadow)}
+.mode[aria-checked="true"] svg{color:var(--accent)}
+.mode span{display:flex;flex-direction:column;line-height:1.35}
+.mode small{color:var(--muted);font-size:12.5px}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:color-mix(in srgb,var(--ink) 7%,transparent);padding:4px;border-radius:12px}
+.seg button{min-height:38px;border-radius:9px;font-size:14px;color:var(--muted)}
+.seg button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:var(--shadow);font-weight:500}
+.hint{margin:6px 8px 0;font-size:12.5px;color:var(--muted)}
+.foot{margin-top:auto;display:flex;flex-direction:column;gap:2px;border-top:1px solid var(--line);padding-top:12px}
+.row{display:flex;align-items:center;gap:12px;min-height:42px;padding:6px 12px;border-radius:10px;width:100%;text-align:start;text-decoration:none;color:var(--ink)}
+.row:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.row .grow{flex:1}
+.sw{width:38px;height:22px;border-radius:12px;background:color-mix(in srgb,var(--ink) 22%,transparent);position:relative;flex:none;transition:background .15s}
+.sw::after{content:"";position:absolute;top:3px;inset-inline-start:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:inset-inline-start .15s}
+[aria-checked="true"] .sw{background:var(--accent)} [aria-checked="true"] .sw::after{inset-inline-start:19px}
+
+/* ---- top bar ---- */
+.top{display:flex;align-items:center;gap:10px;min-height:60px;padding:8px 16px;border-bottom:1px solid var(--line);background:var(--bg)}
+.top h1{margin:0;font-size:17px;font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top h1 small{font-weight:400;color:var(--muted);font-size:13.5px;margin-inline-start:8px}
+.icon{display:grid;place-items:center;width:44px;height:44px;border-radius:12px;color:var(--ink)}
+.icon:hover{background:color-mix(in srgb,var(--ink) 7%,transparent)}
+#menuB{display:none}
+
+/* ---- conversation ---- */
+#msgs{flex:1;overflow-y:auto;padding:24px 16px 12px;scroll-behavior:smooth}
+.col{max-width:760px;margin-inline:auto;display:flex;flex-direction:column;gap:22px}
+.msg{display:flex;flex-direction:column;gap:8px;animation:rise .25s ease both}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.me{align-items:flex-start}
+.me .bubble{background:var(--me);padding:10px 16px;border-radius:18px;border-end-start-radius:6px;max-width:85%;white-space:pre-wrap;overflow-wrap:anywhere}
+.bot .body{overflow-wrap:anywhere}
+.body p{margin:0 0 .8em} .body p:last-child{margin-bottom:0}
+.body ul,.body ol{margin:0 0 .8em;padding-inline-start:1.4em} .body li{margin:.2em 0}
+.body h4{margin:1em 0 .3em;font-size:16px;font-weight:600}
+.body code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em;background:var(--me);padding:.1em .4em;border-radius:6px;direction:ltr;unicode-bidi:isolate}
+.body pre{margin:0 0 .8em;padding:12px 14px;background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow-x:auto;direction:ltr;text-align:left}
+.body pre code{background:none;padding:0}
+.body a{color:var(--accent);text-underline-offset:3px}
+.cite{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:var(--accent-soft);color:var(--accent)!important;font-size:12px;font-weight:600;text-decoration:none;vertical-align:.15em;margin-inline:2px}
+.callout{display:flex;gap:10px;padding:10px 14px;border-radius:12px;font-size:14.5px;background:var(--warn-soft);color:var(--warn)}
+.callout.err{background:var(--danger-soft);color:var(--danger)}
+.sources{display:flex;flex-wrap:wrap;gap:8px}
+.src{display:inline-flex;align-items:center;gap:8px;max-width:100%;padding:6px 12px 6px 10px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);text-decoration:none;font-size:13.5px}
+.src:hover{border-color:var(--accent)}
+.src b{display:grid;place-items:center;min-width:20px;height:20px;border-radius:10px;background:var(--accent-soft);color:var(--accent);font-size:12px}
+.src span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:230px}
+.meta{font-size:13px;color:var(--muted);display:flex;flex-wrap:wrap;gap:6px 14px}
+.acts{display:flex;gap:2px;margin-inline-start:-8px}
+.acts button{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 10px;border-radius:9px;color:var(--muted);font-size:13px}
+.acts button:hover{background:color-mix(in srgb,var(--ink) 7%,transparent);color:var(--ink)}
+.divider{align-self:center;font-size:12.5px;color:var(--muted);padding:2px 12px;border-radius:10px;background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.think{display:flex;align-items:center;gap:10px;color:var(--muted)}
+.dots{display:flex;gap:4px} .dots i{width:7px;height:7px;border-radius:50%;background:var(--muted);animation:b 1.1s infinite ease-in-out}
+.dots i:nth-child(2){animation-delay:.15s} .dots i:nth-child(3){animation-delay:.3s}
+@keyframes b{0%,80%,100%{opacity:.3;transform:scale(.8)}40%{opacity:1;transform:none}}
+
+/* ---- empty state ---- */
+.empty{margin:auto;max-width:560px;padding:32px 0;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}
+.empty svg.i{width:34px;height:34px;color:var(--accent)}
+.empty h2{margin:6px 0 0;font-size:22px;font-weight:600}
+.empty p{margin:0;color:var(--muted)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:14px}
+.chip{min-height:42px;padding:0 16px;border:1px solid var(--line);border-radius:21px;background:var(--surface);color:var(--ink);font-size:14.5px}
+.chip:hover{border-color:var(--accent)}
+
+/* ---- composer ---- */
+#composer{padding:8px 16px calc(14px + env(safe-area-inset-bottom))}
+.box{max-width:760px;margin-inline:auto;display:flex;align-items:flex-end;gap:6px;background:var(--surface);border:1px solid var(--line);border-radius:22px;padding:6px;box-shadow:var(--shadow)}
+.box:focus-within{border-color:var(--accent)}
+#t{flex:1;min-width:0;border:0;outline:0;background:transparent;resize:none;max-height:160px;padding:10px 12px;line-height:1.6}
+#t::placeholder{color:var(--muted)}
+.round{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;flex:none;color:var(--muted)}
+.round:hover{background:color-mix(in srgb,var(--ink) 7%,transparent);color:var(--ink)}
+#send{background:var(--accent);color:var(--on-accent)} #send:hover{filter:brightness(1.06);background:var(--accent);color:var(--on-accent)}
+#send:disabled{opacity:.4;cursor:default;filter:none}
+#mic.rec{background:var(--danger);color:#fff;animation:pulse 1.4s infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 8px color-mix(in srgb,var(--danger) 22%,transparent)}}
+#status{max-width:760px;margin:8px auto 0;min-height:20px;padding-inline:8px;font-size:13.5px;color:var(--muted)}
+
+/* ---- people dialog + toast ---- */
+dialog{border:0;border-radius:20px;padding:0;width:min(560px,calc(100% - 24px));max-height:80%;background:var(--surface);color:var(--ink);box-shadow:var(--shadow)}
+dialog::backdrop{background:rgba(10,15,24,.5)}
+dialog header{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--line)}
+dialog header h2{margin:0;font-size:17px}
+#people{padding:16px 18px 20px;overflow-y:auto;max-height:60vh}
+#toast{position:fixed;inset-inline:0;bottom:calc(96px + env(safe-area-inset-bottom));display:flex;justify-content:center;pointer-events:none;z-index:30}
+#toast div{background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;box-shadow:var(--shadow);max-width:90%}
+#scrim{display:none}
+
+/* ---- phone: the menu becomes a drawer ---- */
+@media (max-width:860px){
+  #app{display:block}
+  #menuB{display:grid}
+  #side{position:fixed;inset-block:0;inset-inline-start:0;width:min(320px,86vw);z-index:20;transform:translateX(100%);transition:transform .22s ease;box-shadow:var(--shadow)}
+  #side.open{transform:none}
+  #scrim{display:block;position:fixed;inset:0;background:rgba(10,15,24,.45);z-index:15;opacity:0;pointer-events:none;transition:opacity .2s}
+  #scrim.open{opacity:1;pointer-events:auto}
+  .top{padding-inline:8px}
+  #msgs{padding-top:18px}
+  .me .bubble{max-width:92%}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 </style>
 </head>
 <body>
-<header>
-  <h1>ريترو <small id="model"></small></h1>
-  <select id="mode" class="ib" title="الوضع" style="width:auto;padding:0 8px"></select>
-  <select id="depth" class="ib" title="عمق البحث" style="width:auto;padding:0 8px;display:none"><option value="speed">سريع</option><option value="balanced" selected>متوازن</option><option value="quality">عميق</option></select>
-  <button class="ib" id="speakT" title="الرد بصوت">🔊</button>
-  <button class="ib" id="peopleB" title="الناس اللي فاكرهم">👥</button>
-  <a class="ib" id="panelB" href="/panel/" title="لوحة البوت" style="display:none;text-decoration:none">🛠</a>
-  <button class="ib" id="lockB" title="خروج" style="display:none">🔒</button>
-  <button class="ib" id="newB" title="محادثة جديدة (بيحفظ الأول)">✨</button>
-</header>
-<div id="msgs"><div class="empty" id="empty">احكيلي. اكتب أو اضغط 🎤 وتكلم.<br>كلامك بيفضل على جهازك.</div></div>
-<footer>
-  <div class="row">
-    <button id="mic" title="تكلم">🎤</button>
-    <textarea id="t" rows="1" placeholder="اكتب هنا..."></textarea>
-    <button id="send" title="ابعت">➤</button>
-  </div>
-  <div class="opts">
-    <label><input type="checkbox" id="auto"> ابعت تلقائي بعد الكلام</label>
-  </div>
-  <div id="status"></div>
-</footer>
-<aside id="drawer">
-  <h2>الناس اللي فاكرهم <button class="ib" id="closeD">✕</button></h2>
-  <div id="people"></div>
-</aside>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></symbol>
+    <symbol id="i-vol" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14a5 5 0 0 1 5 5"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 5H5v14h5M14 8l4 4-4 4M18 12H9"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4V5z"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1.2 1.2L7.5 5M4 12l1.2 1.2L7.5 11M4 18l1.2 1.2L7.5 17"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M3 5h6a3 3 0 0 1 3 3v11a2 2 0 0 0-2-2H3zM21 5h-6a3 3 0 0 0-3 3v11a2 2 0 0 1 2-2h7z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M7 3h8l4 4v14H7zM15 3v4h4M10 13h6M10 17h6"/></symbol>
+    <symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 4v4M9 13.5h.01M15 13.5h.01"/></symbol>
+    <symbol id="i-theme" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.2 6.2 0 0 0 10.5 10.5z"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="6" rx="2"/><rect x="4" y="14" width="16" height="6" rx="2"/><path d="M8 7h.01M8 17h.01"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4M12 17h.01"/></symbol>
+  </defs>
+</svg>
+
+<div id="app">
+  <aside id="side" aria-label="القائمة">
+    <div class="brand">
+      <img src="/icon-192.png" alt="">
+      <div><b>ريترو</b><div class="live" id="live"><i></i><span id="liveT">بتأكد من الاتصال</span></div></div>
+    </div>
+    <button class="new" id="newB"><svg class="i"><use href="#i-plus"/></svg>محادثة جديدة</button>
+    <div class="group">
+      <h2>إزاي تحب نتكلم؟</h2>
+      <div id="modes" role="radiogroup" aria-label="طريقة الكلام"></div>
+    </div>
+    <div class="group" id="depthBox" hidden>
+      <h2>عمق البحث</h2>
+      <div class="seg" id="depth" role="group" aria-label="عمق البحث">
+        <button data-v="speed" aria-pressed="false">سريع</button>
+        <button data-v="balanced" aria-pressed="true">متوازن</button>
+        <button data-v="quality" aria-pressed="false">عميق</button>
+      </div>
+      <p class="hint" id="depthHint"></p>
+    </div>
+    <div class="foot">
+      <button class="row" id="peopleB"><svg class="i"><use href="#i-users"/></svg><span class="grow">الناس اللي فاكرهم</span></button>
+      <a class="row" id="panelB" href="/panel/" hidden><svg class="i"><use href="#i-bot"/></svg><span class="grow">لوحة تحكم البوت</span></a>
+      <button class="row" id="speakT" role="switch" aria-checked="false"><svg class="i"><use href="#i-vol"/></svg><span class="grow">قراءة الردود بصوت</span><span class="sw"></span></button>
+      <button class="row" id="auto" role="switch" aria-checked="false"><svg class="i"><use href="#i-mic"/></svg><span class="grow">إرسال تلقائي بعد الكلام</span><span class="sw"></span></button>
+      <button class="row" id="themeB"><svg class="i"><use href="#i-theme"/></svg><span class="grow">الشكل: <span id="themeT">تلقائي</span></span></button>
+      <button class="row" id="serverB" hidden><svg class="i"><use href="#i-server"/></svg><span class="grow">تغيير عنوان السيرفر</span></button>
+      <button class="row" id="lockB" hidden><svg class="i"><use href="#i-logout"/></svg><span class="grow">تسجيل الخروج</span></button>
+    </div>
+  </aside>
+  <div id="scrim"></div>
+
+  <main>
+    <div class="top">
+      <button class="icon" id="menuB" aria-label="فتح القائمة"><svg class="i"><use href="#i-menu"/></svg></button>
+      <h1 id="title">دردشة<small id="model"></small></h1>
+    </div>
+    <section id="msgs" aria-live="polite"><div class="col" id="col"></div></section>
+    <form id="composer" autocomplete="off">
+      <div class="box">
+        <button type="button" class="round" id="mic" aria-label="تكلم بدل ما تكتب"><svg class="i"><use href="#i-mic"/></svg></button>
+        <textarea id="t" rows="1" placeholder="اكتب رسالتك" enterkeyhint="send" aria-label="رسالتك"></textarea>
+        <button type="submit" class="round" id="send" aria-label="إرسال"><svg class="i"><use href="#i-send"/></svg></button>
+      </div>
+      <div id="status" role="status"></div>
+    </form>
+  </main>
+</div>
+
+<dialog id="peopleD">
+  <header><h2>الناس اللي فاكرهم</h2><button class="icon" id="closeD" aria-label="إغلاق"><svg class="i"><use href="#i-x"/></svg></button></header>
+  <div id="people" class="body"></div>
+</dialog>
+<div id="toast" aria-live="polite"></div>
+
 <script>
 const $=id=>document.getElementById(id);
-const msgs=$('msgs'),t=$('t'),sendB=$('send'),mic=$('mic'),statusEl=$('status');
-let cfg={tts:'browser'},speakOn=localStorage.speak==='1',busy=false,audioEl=null;
-$('auto').checked=localStorage.auto==='1';
-$('auto').onchange=e=>localStorage.auto=e.target.checked?'1':'0';
-function setStatus(s){statusEl.textContent=s||''}
-function add(role,text){$('empty')?.remove();const d=document.createElement('div');d.className='m '+role;d.textContent=text;msgs.appendChild(d);msgs.scrollTop=msgs.scrollHeight;return d}
+const ic=n=>`<svg class="i"><use href="#i-${n}"/></svg>`;
+const MODES=[
+ {id:'casual',name:'دردشة',sub:'كلام عادي وهزار',icon:'chat',title:'نحكي في أي حاجة',hello:'أهلاً. احكيلي إيه الأخبار؟',chips:['احكيلي نكتة','اقترح عليا فيلم أتفرج عليه','ساعدني أقرر آكل إيه النهارده']},
+ {id:'vent',name:'فضفضة',sub:'اتكلم براحتك',icon:'heart',title:'اتكلم براحتك',hello:'الكلام ده بيفضل على جهازك. أنا سامعك.',chips:['النهارده كان يوم تقيل','عايز أحكيلك عن حد ضايقني','مش عارف أقرر في موضوع']},
+ {id:'practical',name:'عملي',sub:'جواب مباشر بخطوات',icon:'list',title:'جواب مباشر',hello:'قولي عايز إيه وأرتّبه لك بخطوات.',chips:['اعملي خطة مذاكرة لأسبوع','قارن لي بين لابتوبين','إزاي أرتب يومي أحسن؟']},
+ {id:'study',name:'مذاكرة',sub:'شرح وأسئلة تتأكد بيها',icon:'book',title:'نذاكر سوا',hello:'اختار موضوع وأشرحه لك، وبعدها أسألك تتأكد إنك فهمت.',chips:['اشرحلي الـAPI ببساطة','اسألني أسئلة في البايثون','ساعدني أفهم الاحتمالات']},
+ {id:'research',name:'بحث',sub:'إجابة بمصادر مرقّمة',icon:'search',title:'بحث بمصادر',hello:'بسأل الإنترنت وأقرا الصفحات وأرد عليك بمصادر تقدر تفتحها.',chips:['إيه الجديد في الذكاء الاصطناعي المحلي؟','إزاي الأهرامات اتبنت؟','إيه الفرق بين Godot وUnity؟']},
+ {id:'notebook',name:'مفكرة',sub:'أسئلة من ملفاتك بس',icon:'file',title:'اسأل ملفاتك',hello:'بجاوب من الملفات اللي ضفتها بس، ومع كل إجابة رقم الصفحة.',chips:['/nb list','لخّص لي الملف','إيه أهم النقط في الملف؟']}
+];
+const DEPTH_HINT={speed:'استعلام واحد من غير فتح صفحات. أسرع.',balanced:'٣ استعلامات وقراءة ٣ صفحات.',quality:'٥ استعلامات وقراءة ٦ صفحات. أبطأ وأدق.'};
+const THINK={research:'بخطط البحث وبقرا المصادر',notebook:'بدوّر في ملفاتك'};
+let cfg={tts:'browser'},busy=false,audioEl=null,lastText='';
+let mode=localStorage.mode||'casual',depth=localStorage.depth||'balanced';
+let speakOn=localStorage.speak==='1',autoSend=localStorage.auto==='1';
+const msgs=$('msgs'),col=$('col'),t=$('t'),sendB=$('send'),mic=$('mic');
+
+/* ---------- helpers ---------- */
+function esc(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function setStatus(s){$('status').textContent=s||''}
+function toast(s){const e=$('toast');e.innerHTML='<div></div>';e.firstChild.textContent=s;clearTimeout(toast.t);toast.t=setTimeout(()=>e.innerHTML='',3200)}
+function toEnd(){requestAnimationFrame(()=>{msgs.scrollTop=msgs.scrollHeight})}
+function host(u){try{return new URL(u).hostname.replace(/^www\./,'')}catch(_){return u}}
 async function api(path,opt){const r=await fetch(path,opt);let j={};const ct=r.headers.get('content-type')||'';
   if(ct.includes('json'))j=await r.json();else if(r.ok)return r;
   if(r.status===401){location.href='/login';throw new Error('لازم تسجل دخول')}
   if(!r.ok)throw new Error(j.error||('خطأ '+r.status));return j}
-function grow(){t.style.height='auto';t.style.height=Math.min(t.scrollHeight,150)+'px'}
+const post=(path,obj)=>api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj||{})});
+
+/* ---------- small safe markdown (escape first, then format) ---------- */
+function inline(s,src){
+  s=esc(s);
+  s=s.replace(/`([^`]+)`/g,'<code>$1</code>');
+  s=s.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');
+  s=s.replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)،]/g,u=>`<a href="${u}" target="_blank" rel="noopener noreferrer">${host(u.replace(/&amp;/g,'&'))}</a>`);
+  s=s.replace(/\[(\d{1,2})\]/g,(m,n)=>{const x=src&&src[n];return x&&/^https?:\/\//.test(x.url)?`<a class="cite" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" title="${esc(x.title)}">${n}</a>`:m});
+  return s}
+function md(text,src){
+  const out=[];let list=null,code=null,para=[];
+  const flush=()=>{if(para.length){out.push('<p>'+para.map(l=>inline(l,src)).join('<br>')+'</p>');para=[]}};
+  const close=()=>{if(list){out.push(`</${list}>`);list=null}};
+  for(const raw of text.split('\n')){
+    if(raw.trim().startsWith('```')){if(code===null){flush();close();code=[]}else{out.push('<pre><code>'+esc(code.join('\n'))+'</code></pre>');code=null}continue}
+    if(code!==null){code.push(raw);continue}
+    let m;
+    if(!raw.trim()){flush();close();continue}
+    if((m=raw.match(/^\s*#{1,4}\s+(.*)/))){flush();close();out.push('<h4>'+inline(m[1],src)+'</h4>');continue}
+    if((m=raw.match(/^\s*[-*•]\s+(.*)/))){flush();if(list!=='ul'){close();out.push('<ul>');list='ul'}out.push('<li>'+inline(m[1],src)+'</li>');continue}
+    if((m=raw.match(/^\s*\d+[.)]\s+(.*)/))){flush();if(list!=='ol'){close();out.push('<ol>');list='ol'}out.push('<li>'+inline(m[1],src)+'</li>');continue}
+    close();para.push(raw)}
+  if(code!==null)out.push('<pre><code>'+esc(code.join('\n'))+'</code></pre>');
+  flush();close();return out.join('')}
+
+/* ---------- messages ---------- */
+function clearEmpty(){const e=$('empty');if(e)e.remove()}
+function userMsg(text){clearEmpty();const d=document.createElement('div');d.className='msg me';d.innerHTML='<div class="bubble"></div>';d.firstChild.textContent=text;col.appendChild(d);toEnd()}
+function botMsg(reply,j){
+  clearEmpty();j=j||{};
+  const src={};(j.sources||[]).forEach(s=>src[s.n]=s);
+  let shown=reply,warns=[];
+  if((j.sources||[]).length)shown=shown.replace(/\n\nالمصادر:\n(?:\[\d+\] .*\n?)+/,'\n');
+  shown=shown.split('\n').filter(l=>{if(l.trim().startsWith('⚠')){warns.push(l.replace('⚠','').trim());return false}return true}).join('\n').trim();
+  const d=document.createElement('div');d.className='msg bot';
+  let h='<div class="body">'+md(shown,src)+'</div>';
+  warns.forEach(w=>h+=`<div class="callout">${ic('warn')}<span>${esc(w)}</span></div>`);
+  if((j.sources||[]).length)h+='<div class="sources">'+j.sources.map(s=>`<a class="src" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer"><b>${s.n}</b><span>${esc(s.title||host(s.url))}</span></a>`).join('')+'</div>';
+  if((j.tools||[]).length)h+='<div class="meta">'+j.tools.map(x=>`<span>${esc(x)}</span>`).join('')+'</div>';
+  h+=`<div class="acts"><button data-a="copy">${ic('copy')}<span>نسخ</span></button><button data-a="say">${ic('vol')}<span>اسمعه</span></button></div>`;
+  d.innerHTML=h;d._plain=reply;col.appendChild(d);toEnd();return d}
+function errMsg(text){clearEmpty();const d=document.createElement('div');d.className='msg bot';
+  d.innerHTML=`<div class="callout err">${ic('warn')}<span></span></div><div class="acts"><button data-a="retry">${ic('send')}<span>جرّب تاني</span></button></div>`;
+  d.querySelector('span').textContent=text;col.appendChild(d);toEnd()}
+col.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-a]');if(!b)return;const m=b.closest('.msg');
+  if(b.dataset.a==='copy'){try{await navigator.clipboard.writeText(m._plain||m.innerText);const s=b.querySelector('span'),o=s.textContent;s.textContent='اتنسخ';setTimeout(()=>s.textContent=o,1500)}catch(_){toast('النسخ مش متاح هنا')}}
+  if(b.dataset.a==='say')speak(m._plain||m.innerText);
+  if(b.dataset.a==='retry'){m.remove();if(lastText)send(lastText,true)}});
+
+function emptyState(){
+  const m=MODES.find(x=>x.id===mode)||MODES[0];
+  col.innerHTML=`<div class="empty" id="empty">${ic(m.icon)}<h2>${m.title}</h2><p>${m.hello}</p><div class="chips"></div></div>`;
+  const c=col.querySelector('.chips');
+  m.chips.forEach(x=>{const b=document.createElement('button');b.type='button';b.className='chip';b.textContent=x;b.onclick=()=>{t.value=x;grow();t.focus()};c.appendChild(b)})}
+
+/* ---------- sending ---------- */
+function grow(){t.style.height='auto';t.style.height=Math.min(t.scrollHeight,160)+'px'}
 t.addEventListener('input',grow);
-t.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}});
-sendB.onclick=send;
-async function send(){
-  const text=t.value.trim();if(!text||busy)return;
-  busy=true;sendB.disabled=true;t.value='';grow();add('me',text);setStatus('');
-  if(text.startsWith('/')){const sp=text.indexOf(' ');const name=sp<0?text.slice(1):text.slice(1,sp);const arg=sp<0?'':text.slice(sp+1);
-    try{const j=await api('/api/tool',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,arg})});add('bot',j.result)}catch(e){add('err',e.message)}
-    busy=false;sendB.disabled=false;t.focus();return}
-  const ty=document.createElement('div');ty.className='typing';ty.innerHTML='<span></span><span></span><span></span>';msgs.appendChild(ty);msgs.scrollTop=msgs.scrollHeight;
-  try{const j=await api('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,mode:$('mode').value,depth:$('mode').value==='research'?$('depth').value:undefined})});
-    ty.remove();add('bot',j.reply);if(j.tools&&j.tools.length)add('note','🔎 '+j.tools.join(' · '));if(speakOn)speak(j.reply)}
-  catch(e){ty.remove();add('err',e.message)}
-  busy=false;sendB.disabled=false;t.focus()}
-/* ---- voice out ---- */
-function stopSpeech(){speechSynthesis.cancel();if(audioEl){audioEl.pause();audioEl=null}}
+const coarse=matchMedia('(pointer:coarse)').matches;
+t.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!coarse){e.preventDefault();send()}});
+$('composer').addEventListener('submit',e=>{e.preventDefault();send()});
+async function send(textArg,isRetry){
+  const text=(textArg||t.value).trim();if(!text||busy)return;
+  busy=true;sendB.disabled=true;lastText=text;setStatus('');
+  if(!isRetry){t.value='';grow();userMsg(text)}
+  if(text.startsWith('/')){
+    const sp=text.indexOf(' '),name=sp<0?text.slice(1):text.slice(1,sp),arg=sp<0?'':text.slice(sp+1);
+    try{const j=await post('/api/tool',{name,arg});botMsg(j.result)}catch(e){errMsg(e.message)}
+    return done()}
+  const ty=document.createElement('div');ty.className='msg think';
+  ty.innerHTML=`<div class="dots"><i></i><i></i><i></i></div><span>${THINK[mode]?THINK[mode]+'…':'بفكر…'}</span>`;col.appendChild(ty);toEnd();
+  try{const j=await post('/api/chat',{text,mode,depth:mode==='research'?depth:undefined});
+    ty.remove();botMsg(j.reply,j);if(speakOn)speak(j.reply)}
+  catch(e){ty.remove();errMsg(e.message)}
+  done()}
+function done(){busy=false;sendB.disabled=false;if(!coarse)t.focus()}
+
+/* ---------- voice out ---------- */
+function stopSpeech(){try{speechSynthesis.cancel()}catch(_){}if(audioEl){audioEl.pause();audioEl=null}}
+function cleanSpeech(s){return s.replace(/\n\nالمصادر:[\s\S]*$/,'').replace(/https?:\/\/\S+/g,'').replace(/[*`#]|\[\d+\]/g,'').trim()}
 async function speak(text){
-  stopSpeech();
+  text=cleanSpeech(text);stopSpeech();
   if(cfg.tts!=='browser'){
-    try{const r=await api('/api/speak',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
-      audioEl=new Audio(URL.createObjectURL(await r.blob()));audioEl.play();return}
-    catch(e){setStatus('صوت السيرفر فشل ('+e.message+') — هستخدم صوت المتصفح')}}
-  const u=new SpeechSynthesisUtterance(text);const vs=speechSynthesis.getVoices();
+    try{const r=await post('/api/speak',{text});audioEl=new Audio(URL.createObjectURL(await r.blob()));audioEl.play();return}
+    catch(e){setStatus('صوت السيرفر فشل ('+e.message+'). هستخدم صوت المتصفح.')}}
+  const u=new SpeechSynthesisUtterance(text),vs=speechSynthesis.getVoices();
   const v=vs.find(v=>/ar-EG/i.test(v.lang))||vs.find(v=>/^ar/i.test(v.lang));
   if(!v){setStatus('مفيش صوت عربي على جهازك. ضيف صوت عربي من إعدادات النظام أو فعّل Piper.');return}
   u.voice=v;u.lang=v.lang;speechSynthesis.speak(u)}
-function paintSpeak(){$('speakT').classList.toggle('on',speakOn)}
-$('speakT').onclick=()=>{speakOn=!speakOn;localStorage.speak=speakOn?'1':'0';paintSpeak();if(!speakOn)stopSpeech()};
-paintSpeak();
-/* ---- voice in ---- */
+function sw(id,on){$(id).setAttribute('aria-checked',on?'true':'false')}
+$('speakT').onclick=()=>{speakOn=!speakOn;localStorage.speak=speakOn?'1':'0';sw('speakT',speakOn);if(!speakOn)stopSpeech()};
+$('auto').onclick=()=>{autoSend=!autoSend;localStorage.auto=autoSend?'1':'0';sw('auto',autoSend)};
+sw('speakT',speakOn);sw('auto',autoSend);
+
+/* ---------- voice in ---------- */
 let rec=null,chunks=[],stream=null;
+const micIcon=n=>mic.innerHTML=ic(n);
 mic.onclick=async()=>{
   if(rec){rec.stop();return}
-  if(!navigator.mediaDevices||!window.isSecureContext){setStatus('المايك محتاج اتصال آمن (HTTPS). على التليفون شغّل: tailscale serve، وافتح الرابط https.');return}
-  try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}
-  catch(e){setStatus('المايك مش متاح: اسمح للمتصفح بالمايك.');return}
+  if(!navigator.mediaDevices||!window.isSecureContext){setStatus('المايك محتاج اتصال آمن (HTTPS). على التليفون شغّل tailscale serve وافتح الرابط https.');return}
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){setStatus('المايك مش متاح. اسمح للمتصفح بالمايك.');return}
   stopSpeech();chunks=[];rec=new MediaRecorder(stream);
   rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
   rec.onstop=async()=>{
-    const type=rec.mimeType||'audio/webm';rec=null;mic.classList.remove('rec');mic.textContent='🎤';
+    const type=rec.mimeType||'audio/webm';rec=null;mic.classList.remove('rec');micIcon('mic');mic.setAttribute('aria-label','تكلم بدل ما تكتب');
     stream.getTracks().forEach(x=>x.stop());
-    if(!chunks.length)return;setStatus('بحوّل الكلام لنص...');
+    if(!chunks.length)return;setStatus('بحوّل كلامك لنص…');
     try{const j=await api('/api/transcribe',{method:'POST',headers:{'Content-Type':type},body:new Blob(chunks,{type})});
-      setStatus('');if(j.text){t.value=(t.value?t.value+' ':'')+j.text;grow();$('auto').checked?send():t.focus()}else setStatus('مسمعتش حاجة، جرّب تاني.')}
+      setStatus('');if(j.text){t.value=(t.value?t.value+' ':'')+j.text;grow();autoSend?send():t.focus()}else setStatus('مسمعتش حاجة. جرّب تاني.')}
     catch(e){setStatus(e.message)}};
-  rec.start();mic.classList.add('rec');mic.textContent='⏹';setStatus('بسمعك... اضغط ⏹ لما تخلّص')};
-/* ---- people / new ---- */
-async function loadPeople(){const j=await api('/api/tool',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'people'})});$('people').textContent=j.result}
-$('peopleB').onclick=async()=>{await loadPeople();$('drawer').classList.add('open')};
-$('closeD').onclick=()=>$('drawer').classList.remove('open');
-$('newB').onclick=async()=>{setStatus('بحفظ الذاكرة...');
-  try{const j=await api('/api/new',{method:'POST'});msgs.innerHTML='';
-    msgs.insertAdjacentHTML('beforeend','<div class="empty" id="empty">محادثة جديدة.</div>');setStatus(j.message)}
-  catch(e){setStatus(e.message)}};
-api('/api/config').then(c=>{cfg=c;if(c.auth)$('lockB').style.display='';if(c.panel)$('panelB').style.display='';$('model').textContent=c.model;const names={casual:'دردشة',vent:'فضفضة',practical:'عملي',study:'مذاكرة',research:'بحث',notebook:'مفكرة'};
-  ['casual','vent','practical','study','research','notebook'].filter(m=>c.modes.includes(m)).forEach(m=>{const o=document.createElement('option');o.value=m;o.textContent=names[m]||m;$('mode').appendChild(o)});$('mode').value=localStorage.mode||c.default_mode;$('depth').value=localStorage.depth||'balanced';showDepth()}).catch(()=>{});
-const showDepth=()=>{$('depth').style.display=$('mode').value==='research'?'':'none'};
-$('mode').onchange=e=>{localStorage.mode=e.target.value;showDepth()};
-$('depth').onchange=e=>localStorage.depth=e.target.value;
-speechSynthesis.getVoices();
-if(window.RetroApp){const g=document.createElement('button');g.textContent='⚙';g.title='تغيير السيرفر';g.style.cssText='background:none;border:0;color:inherit;font-size:18px;cursor:pointer';g.onclick=()=>RetroApp.changeServer();$('lockB').parentNode.insertBefore(g,$('lockB'))}
+  rec.start();mic.classList.add('rec');micIcon('stop');mic.setAttribute('aria-label','وقّف التسجيل');setStatus('بسمعك… اضغط المربع لما تخلّص.')};
+
+/* ---------- menu: modes, depth, people, theme ---------- */
+function drawModes(){
+  $('modes').innerHTML='';
+  MODES.filter(m=>!cfg.modes||cfg.modes.includes(m.id)).forEach(m=>{
+    const b=document.createElement('button');b.className='mode';b.setAttribute('role','radio');b.setAttribute('aria-checked',m.id===mode);
+    b.innerHTML=`${ic(m.icon)}<span>${m.name}<small>${m.sub}</small></span>`;
+    b.onclick=()=>{if(m.id===mode){closeMenu();return}setMode(m.id,true);closeMenu()};$('modes').appendChild(b)});
+  const m=MODES.find(x=>x.id===mode)||MODES[0];
+  $('title').firstChild.textContent=m.name;
+  $('depthBox').hidden=mode!=='research';$('depthHint').textContent=DEPTH_HINT[depth]||''}
+function setMode(id,announce){
+  mode=id;localStorage.mode=id;drawModes();
+  const m=MODES.find(x=>x.id===id);
+  if(col.querySelector('.msg')){if(announce){const d=document.createElement('div');d.className='divider';d.textContent='الوضع دلوقتي: '+m.name;col.appendChild(d);toEnd()}}
+  else emptyState()}
+$('depth').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;depth=b.dataset.v;localStorage.depth=depth;paintDepth();$('depthHint').textContent=DEPTH_HINT[depth]});
+function paintDepth(){[...$('depth').children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===depth))}
+function openMenu(){$('side').classList.add('open');$('scrim').classList.add('open')}
+function closeMenu(){$('side').classList.remove('open');$('scrim').classList.remove('open')}
+$('menuB').onclick=openMenu;$('scrim').onclick=closeMenu;
+$('newB').onclick=async()=>{closeMenu();setStatus('بحفظ الذاكرة…');
+  try{const j=await post('/api/new');emptyState();setStatus('');toast(j.message||'محادثة جديدة')}catch(e){setStatus(e.message)}};
+$('peopleB').onclick=async()=>{closeMenu();try{const j=await post('/api/tool',{name:'people'});$('people').innerHTML=md(j.result);$('peopleD').showModal()}catch(e){toast(e.message)}};
+$('closeD').onclick=()=>$('peopleD').close();
+$('peopleD').addEventListener('click',e=>{if(e.target===$('peopleD'))$('peopleD').close()});
+const THEMES=[['auto','تلقائي'],['light','فاتح'],['dark','غامق']];
+function paintTheme(){const v=localStorage.theme||'auto',r=document.documentElement;
+  if(v==='auto')r.removeAttribute('data-theme');else r.setAttribute('data-theme',v);
+  $('themeT').textContent=THEMES.find(x=>x[0]===v)[1];
+  const dark=v==='dark'||(v==='auto'&&matchMedia('(prefers-color-scheme:dark)').matches);
+  document.querySelector('meta[name=theme-color]').content=dark?'#0f141d':'#f2f4f8'}
+$('themeB').onclick=()=>{const i=THEMES.findIndex(x=>x[0]===(localStorage.theme||'auto'));localStorage.theme=THEMES[(i+1)%3][0];paintTheme()};
+paintTheme();
+
+/* ---------- start ---------- */
+function live(ok,text){$('live').className='live '+(ok?'ok':'bad');$('liveT').textContent=text}
+api('/api/config').then(c=>{cfg=c;
+  if(c.auth)$('lockB').hidden=false;if(c.panel)$('panelB').hidden=false;
+  $('model').textContent=c.model;live(true,'شغّال على جهازك');
+  if(!MODES.some(m=>m.id===mode)||!c.modes.includes(mode))mode=c.default_mode;
+  paintDepth();drawModes();if(!col.querySelector('.msg'))emptyState()
+}).catch(()=>{live(false,'مش متصل');drawModes();emptyState()});
+paintDepth();drawModes();emptyState();
+try{speechSynthesis.getVoices()}catch(_){}
+if(window.RetroApp){$('serverB').hidden=false;$('serverB').onclick=()=>RetroApp.changeServer()}
 $('lockB').onclick=async()=>{try{await fetch('/logout',{method:'POST'})}catch(_){}location.href='/login'};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 </script>

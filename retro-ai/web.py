@@ -58,6 +58,11 @@ STATIC = {
     "/icon-192.png": ("icon-192.png", "image/png"),
     "/icon-512.png": ("icon-512.png", "image/png"),
     "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
+    "/fonts/plex-ar-400.woff2": ("fonts/plex-ar-400.woff2", "font/woff2"),
+    "/fonts/plex-ar-500.woff2": ("fonts/plex-ar-500.woff2", "font/woff2"),
+    "/fonts/plex-ar-600.woff2": ("fonts/plex-ar-600.woff2", "font/woff2"),
+    "/fonts/plex-lat-400.woff2": ("fonts/plex-lat-400.woff2", "font/woff2"),
+    "/fonts/plex-lat-600.woff2": ("fonts/plex-lat-600.woff2", "font/woff2"),
 }
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
        "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; "
@@ -205,13 +210,14 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", (headers or {}).get("Cache-Control", "no-store"))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy", CSP)
         for k, v in (headers or {}).items():
-            self.send_header(k, v)
+            if k != "Cache-Control":
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
@@ -283,7 +289,10 @@ class H(BaseHTTPRequestHandler):
         if path in STATIC:
             f, ct = STATIC[path]
             p = HERE / "static" / f
-            return self._send(200, p.read_bytes(), ct) if p.exists() else self._send(404, {"error": "not found"})
+            if not p.exists():
+                return self._send(404, {"error": "not found"})
+            keep = {"Cache-Control": "public, max-age=2592000, immutable"} if path.startswith("/fonts/") else None
+            return self._send(200, p.read_bytes(), ct, keep)
         if path == "/login":
             if not PASSWORD:
                 return self._redirect("/")

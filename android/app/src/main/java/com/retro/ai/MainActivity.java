@@ -34,9 +34,9 @@ public class MainActivity extends Activity {
     private static final String PREFS = "retro";
     private static final String KEY_URL = "url";
     private static final int REQ_MIC = 7;
-    private static final int BG = Color.parseColor("#0f1419");
-    private static final int FG = Color.parseColor("#e8edf2");
-    private static final int ACCENT = Color.parseColor("#2dd4bf");
+    private static final int BG = Color.parseColor("#0f141d");
+    private static final int FG = Color.parseColor("#e7ecf3");
+    private static final int ACCENT = Color.parseColor("#ff7a59");
 
     private WebView web;
     private Uri base;
@@ -85,7 +85,7 @@ public class MainActivity extends Activity {
     private Button button(String s) {
         Button b = new Button(this);
         b.setText(s);
-        b.setTextColor(Color.parseColor("#04201d"));
+        b.setTextColor(Color.parseColor("#2a0d05"));
         b.setBackgroundColor(ACCENT);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -98,16 +98,16 @@ public class MainActivity extends Activity {
         destroyWeb();
         LinearLayout l = column();
         l.addView(text("ريترو", 26, FG));
-        l.addView(text("اكتب عنوان ريترو على جهازك\nمثلاً: https://my-pc.tailnet-name.ts.net", 15, Color.parseColor("#8794a3")));
+        l.addView(text("اكتب عنوان ريترو على جهازك\nمثلاً: https://my-pc.tailnet-name.ts.net", 15, Color.parseColor("#93a1b5")));
         final EditText in = new EditText(this);
         in.setSingleLine(true);
         in.setTextColor(FG);
-        in.setHintTextColor(Color.parseColor("#8794a3"));
+        in.setHintTextColor(Color.parseColor("#93a1b5"));
         in.setHint("https://...");
         in.setText(prefs().getString(KEY_URL, ""));
         in.setGravity(Gravity.CENTER);
         l.addView(in);
-        final TextView msg = text(message == null ? "" : message, 14, Color.parseColor("#f87171"));
+        final TextView msg = text(message == null ? "" : message, 14, Color.parseColor("#ff8f84"));
         l.addView(msg);
         Button go = button("حفظ وفتح");
         go.setOnClickListener(v -> {
@@ -130,8 +130,8 @@ public class MainActivity extends Activity {
         destroyWeb();
         LinearLayout l = column();
         l.addView(text("مقدرتش أوصل لريترو", 22, FG));
-        l.addView(text("اتأكد إن الكمبيوتر شغّال وبرنامج ريترو شغّال،\nوإن Tailscale متوصّل على التليفون.", 15, Color.parseColor("#8794a3")));
-        l.addView(text(detail == null ? "" : detail, 12, Color.parseColor("#f87171")));
+        l.addView(text("اتأكد إن الكمبيوتر شغّال وبرنامج ريترو شغّال،\nوإن Tailscale متوصّل على التليفون.", 15, Color.parseColor("#93a1b5")));
+        l.addView(text(detail == null ? "" : detail, 12, Color.parseColor("#ff8f84")));
         Button retry = button("إعادة المحاولة");
         retry.setOnClickListener(v -> showWeb(url));
         l.addView(retry);

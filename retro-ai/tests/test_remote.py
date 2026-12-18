@@ -236,6 +236,23 @@ class RemoteTests(unittest.TestCase):
         for needle in (b'rel="manifest"', b"apple-touch-icon", b"serviceWorker", b"theme-color", b"lockB"):
             self.assertIn(needle, body)
 
+    def test_fonts_are_bundled_and_cached_but_only_whitelisted(self):
+        st, h, body = self.req("GET", "/fonts/plex-ar-400.woff2")
+        self.assertEqual(st, 200)
+        self.assertEqual(h["content-type"], "font/woff2")
+        self.assertIn("immutable", h["cache-control"])
+        self.assertTrue(body[:4] == b"wOF2")
+        for p in ("/fonts/other.woff2", "/fonts/../core.py", "/fonts/", "/fonts/OFL-IBMPlexSansArabic.txt"):
+            self.assertEqual(self.req("GET", p, headers={"Cookie": self.cookie()})[0], 404, p)
+
+    def test_pages_make_no_outside_requests(self):
+        import re
+        for name in ("index.html", "login.html"):
+            html = (Path(web.__file__).parent / name).read_text(encoding="utf8")
+            urls = re.findall(r"""(?:src|href)=["'](https?://[^"']+)""", html)
+            self.assertEqual(urls, [], name)
+            self.assertNotIn("fonts.googleapis", html)
+
     # ---- no password = old local behaviour ----
     def test_without_password_nothing_changes_locally(self):
         web.PASSWORD = ""
