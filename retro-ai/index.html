@@ -55,6 +55,7 @@ textarea:focus{border-color:var(--accent)}
 <header>
   <h1>ريترو <small id="model"></small></h1>
   <select id="mode" class="ib" title="الوضع" style="width:auto;padding:0 8px"></select>
+  <select id="depth" class="ib" title="عمق البحث" style="width:auto;padding:0 8px;display:none"><option value="speed">سريع</option><option value="balanced" selected>متوازن</option><option value="quality">عميق</option></select>
   <button class="ib" id="speakT" title="الرد بصوت">🔊</button>
   <button class="ib" id="peopleB" title="الناس اللي فاكرهم">👥</button>
   <a class="ib" id="panelB" href="/panel/" title="لوحة البوت" style="display:none;text-decoration:none">🛠</a>
@@ -100,7 +101,7 @@ async function send(){
     try{const j=await api('/api/tool',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,arg})});add('bot',j.result)}catch(e){add('err',e.message)}
     busy=false;sendB.disabled=false;t.focus();return}
   const ty=document.createElement('div');ty.className='typing';ty.innerHTML='<span></span><span></span><span></span>';msgs.appendChild(ty);msgs.scrollTop=msgs.scrollHeight;
-  try{const j=await api('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,mode:$('mode').value})});
+  try{const j=await api('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,mode:$('mode').value,depth:$('mode').value==='research'?$('depth').value:undefined})});
     ty.remove();add('bot',j.reply);if(j.tools&&j.tools.length)add('note','🔎 '+j.tools.join(' · '));if(speakOn)speak(j.reply)}
   catch(e){ty.remove();add('err',e.message)}
   busy=false;sendB.disabled=false;t.focus()}
@@ -145,8 +146,10 @@ $('newB').onclick=async()=>{setStatus('بحفظ الذاكرة...');
     msgs.insertAdjacentHTML('beforeend','<div class="empty" id="empty">محادثة جديدة.</div>');setStatus(j.message)}
   catch(e){setStatus(e.message)}};
 api('/api/config').then(c=>{cfg=c;if(c.auth)$('lockB').style.display='';if(c.panel)$('panelB').style.display='';$('model').textContent=c.model;const names={casual:'دردشة',vent:'فضفضة',practical:'عملي',study:'مذاكرة',research:'بحث',notebook:'مفكرة'};
-  ['casual','vent','practical','study','research','notebook'].filter(m=>c.modes.includes(m)).forEach(m=>{const o=document.createElement('option');o.value=m;o.textContent=names[m]||m;$('mode').appendChild(o)});$('mode').value=localStorage.mode||c.default_mode}).catch(()=>{});
-$('mode').onchange=e=>localStorage.mode=e.target.value;
+  ['casual','vent','practical','study','research','notebook'].filter(m=>c.modes.includes(m)).forEach(m=>{const o=document.createElement('option');o.value=m;o.textContent=names[m]||m;$('mode').appendChild(o)});$('mode').value=localStorage.mode||c.default_mode;$('depth').value=localStorage.depth||'balanced';showDepth()}).catch(()=>{});
+const showDepth=()=>{$('depth').style.display=$('mode').value==='research'?'':'none'};
+$('mode').onchange=e=>{localStorage.mode=e.target.value;showDepth()};
+$('depth').onchange=e=>localStorage.depth=e.target.value;
 speechSynthesis.getVoices();
 if(window.RetroApp){const g=document.createElement('button');g.textContent='⚙';g.title='تغيير السيرفر';g.style.cssText='background:none;border:0;color:inherit;font-size:18px;cursor:pointer';g.onclick=()=>RetroApp.changeServer();$('lockB').parentNode.insertBefore(g,$('lockB'))}
 $('lockB').onclick=async()=>{try{await fetch('/logout',{method:'POST'})}catch(_){}location.href='/login'};

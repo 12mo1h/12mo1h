@@ -21,41 +21,7 @@ SUPPORTED = {".txt", ".md", ".pdf"}
 MAX_FILE = 30 * 1024 * 1024
 MAX_CHUNKS = 20000
 
-_DIAC = re.compile(r"[\u064B-\u0652\u0670\u0640]")
-_MAP = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ى": "ي", "ة": "ه"})
-
-
-def norm(t: str) -> str:
-    return _DIAC.sub("", t.lower()).translate(_MAP)
-
-
-def tokens(t: str):
-    return {w for w in re.findall(r"\w+", norm(t)) if len(w) > 1}
-
-
-def chunk_text(text, target=900, hard=1400, tail=150):
-    """Split into ~target-char chunks on paragraph boundaries (small overlap). Nothing is dropped."""
-    paras = [p.strip() for p in re.split(r"\n\s*\n", text.replace("\r\n", "\n")) if p.strip()]
-    pieces = []
-    for p in paras:
-        while len(p) > hard:
-            cut = max(p.rfind(". ", 0, hard), p.rfind("؟ ", 0, hard), p.rfind("\n", 0, hard), p.rfind(" ", 0, hard))
-            if cut < hard // 2:
-                cut = hard - 1
-            pieces.append(p[:cut + 1].strip())
-            p = p[cut + 1:].strip()
-        if p:
-            pieces.append(p)
-    chunks, cur = [], ""
-    for p in pieces:
-        if cur and len(cur) + len(p) + 2 > target:
-            chunks.append(cur)
-            cur = (cur[-tail:] + "\n" + p) if tail else p
-        else:
-            cur = (cur + "\n\n" + p) if cur else p
-    if cur.strip():
-        chunks.append(cur)
-    return chunks
+from retrieval import bm25, chunk_text, cosine, norm, rrf, tokens  # noqa: E402,F401  (shared helpers)
 
 
 def read_file(path: Path):
@@ -73,11 +39,6 @@ def read_file(path: Path):
         except Exception:
             raise BotError("مقدرتش أقرا ملف الـPDF ده (مقفول بباسورد أو تالف؟).")
     raise BotError("نوع الملف مش مدعوم. المدعوم: txt و md و pdf.")
-
-
-def cosine(a, b, nb):
-    na = math.sqrt(sum(x * x for x in a)) or 1.0
-    return sum(x * y for x, y in zip(a, b)) / (na * nb)
 
 
 class Notebooks:
@@ -196,21 +157,18 @@ class Notebooks:
         return f"مفكرة «{name}» — {len(data['chunks'])} جزء، موديل الفهرسة {data['embed_model']}\n{files}"
 
     def search(self, uid, name, query, k=6):
-        """Hybrid ranking: embedding cosine + a small keyword-overlap boost (good for names/terms)."""
+        """Hybrid ranking: embedding cosine + BM25, merged by reciprocal-rank fusion."""
         data = self._load(uid, name)
         if not data["chunks"]:
             return []
         if data["embed_model"] != self.core.cfg.embed_model:
             raise BotError(f"المفكرة اتفهرست بموديل {data['embed_model']} مش {self.core.cfg.embed_model}. امسحها وأضف الملفات تاني.")
         qv = self.core._embed([query])[0]
-        qn = math.sqrt(sum(x * x for x in qv)) or 1.0
-        qt = tokens(query)
-        scored = []
-        for c, v in zip(data["chunks"], data["vecs"]):
-            sim = sum(x * y for x, y in zip(qv, v)) / (qn * (math.sqrt(sum(x * x for x in v)) or 1.0))
-            lex = len(qt & tokens(c["text"])) / (len(qt) or 1)
-            scored.append((sim + 0.15 * lex, c))
-        scored.sort(key=lambda t: -t[0])
+        sims = [cosine(qv, v) for v in data["vecs"]]
+        lex = bm25(query, [c["text"] for c in data["chunks"]])
+        fused = rrf(sims, lex)       # embeddings catch meaning, BM25 catches exact names and terms
+        order = sorted(range(len(fused)), key=lambda i: (-fused[i], -sims[i]))
+        scored = [(fused[i], data["chunks"][i]) for i in order]
         return [{"n": i + 1, "title": c["file"], "url": c["loc"], "text": c["text"]}
                 for i, (_, c) in enumerate(scored[:k])]
 

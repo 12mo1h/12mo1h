@@ -313,7 +313,7 @@ class H(BaseHTTPRequestHandler):
             j = json.loads(self._body(1_000_000))
             user = str(j["user"])
             if self.path == "/v1/chat":
-                r = retro.chat_full(user, j["text"], j.get("mode"))
+                r = retro.chat_full(user, j["text"], j.get("mode"), j.get("depth"))
                 self._send(200, {"reply": r["reply"], "model": retro.last_model, "tools": r["used"], "sources": r["sources"]})
             elif self.path == "/v1/tool":
                 self._send(200, {"result": retro.run_tool(user, j["name"], j.get("arg", ""))})
@@ -356,7 +356,7 @@ class H(BaseHTTPRequestHandler):
                 self._send(200, {"ok": True}, headers={"Set-Cookie": self._cookie("", 0)})
             elif self.path == "/api/chat":
                 j = json.loads(self._body(1_000_000))
-                r = retro.chat_full(ME, j["text"], j.get("mode"))
+                r = retro.chat_full(ME, j["text"], j.get("mode"), j.get("depth"))
                 self._send(200, {"reply": r["reply"], "model": retro.last_model, "tools": r["used"], "sources": r["sources"]})
             elif self.path == "/api/tool":
                 j = json.loads(self._body(1_000_000))

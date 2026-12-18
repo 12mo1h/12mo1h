@@ -20,6 +20,8 @@ class Fake:
         self.update_reply = None   # override the memory-update answer
         self.reject_tools = False  # behave like a model without tool support
         self.embed_calls = []
+        self.plan_reply = None     # answer for the research 'plan' call (None = not JSON, tests the fallback)
+        self.plans = []
 
     @staticmethod
     def bow(text):
@@ -87,6 +89,14 @@ class Fake:
                 if last["role"] == "tool":
                     return self._send(200, {"message": {"role": "assistant", "content": "حسب الأداة: " + last["content"][:300]}})
                 first = msgs[0]["content"]
+                if last["role"] == "user" and last["content"].startswith("استخرج خطة بحث"):
+                    outer.plans.append(last["content"])
+                    return self._send(200, {"message": {"role": "assistant",
+                                                        "content": outer.plan_reply if outer.plan_reply is not None else "مش JSON"}})
+                if "مصادر البحث" in first:
+                    nums = re.findall(r"^\[(\d+)\]", first, flags=re.M)
+                    return self._send(200, {"message": {"role": "assistant",
+                                                        "content": "الإجابة من المصادر [" + (nums[0] if nums else "1") + "]. ورابط https://evil.example/x"}})
                 if "من المصادر بس" in first:
                     return self._send(200, {"message": {"role": "assistant", "content": "حسب الملف [1]. وكمان [9]."}})
                 if "حدّث الملف" in first:
@@ -139,7 +149,8 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.env = {"RETRO_DIR": self.tmp.name, "OLLAMA_HOST": host, "RETRO_MODELS": "good",
                     "RETRO_OWNER_ID": "111", "RETRO_TIMEOUT": "10", "RETRO_WIKI_BASE": self.wiki.start(),
-                    "RETRO_SEARCH_LANGS": "ar", "RETRO_WEB_SEARCH": "1"}
+                    "RETRO_SEARCH_LANGS": "ar", "RETRO_WEB_SEARCH": "1", "RETRO_SEARCH_PROVIDER": "wikipedia",
+                    "RETRO_RESEARCH_PIPELINE": "0"}
         self._old = {k: os.environ.get(k) for k in self.env}
         os.environ.update(self.env)
         self.r = core.Retro()

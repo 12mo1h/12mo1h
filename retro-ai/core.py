@@ -76,12 +76,13 @@ PROMPTS = {
 {people}
 """,
     "research": """أنت باحث دقيق وبتتكلم معايا بالمصري. شغلك تجاوب بمصادر مش من الذاكرة.
-- قسّم سؤالي لاستعلامات بحث قصيرة، وابحث أكتر من مرة لو لازم، وافتح صفحة أو اتنين من النتايج المهمة بـ fetch_page.
+- لو مصادر البحث ظاهرة قدامك تحت (# مصادر البحث) جاوب منها بس. غير كده قسّم سؤالي لاستعلامات بحث قصيرة، وابحث أكتر من مرة لو لازم، وافتح صفحة أو اتنين من النتايج المهمة بـ fetch_page.
 - اكتب إجابة مركّزة، وكل معلومة مهمة تحط جنبها رقم المصدر زي [1] أو [2] (الأرقام بتظهر في نتايج الأدوات).
 - ما تكتبش قايمة مصادر ولا روابط بنفسك، السيستم بيضيفها. ما تذكرش رقم مصدر ما ظهرش.
 - لو المصادر مش كفاية أو متعارضة، قول كده بصراحة بدل ما تخمّن. فرّق بين اللي المصادر بتقوله واللي إنت بتستنتجه.
 {common}
 {tools}
+{sources}
 """,
     "notebook": """أنت مساعد مذاكرة بيجاوب من المصادر بس، وبتتكلم معايا بالمصري. المصادر هي مقتطفات من ملفاتي تحت.
 - جاوب من المصادر بس، وكل معلومة تحط جنبها رقم المصدر زي [1] أو [2].
@@ -147,6 +148,10 @@ class Config:
         self.search_langs = [x.strip() for x in e("RETRO_SEARCH_LANGS", "ar,en").split(",") if x.strip()]
         self.searxng = e("RETRO_SEARXNG_URL", "").strip()   # optional self-hosted search
         self.max_steps = int(e("RETRO_MAX_TOOL_STEPS", "4"))
+        # auto = SearXNG if set, else DuckDuckGo then Wikipedia. Or force: wikipedia | searxng | ddg
+        self.search_provider = e("RETRO_SEARCH_PROVIDER", "auto").strip().lower()
+        self.depth = e("RETRO_DEPTH", "balanced").strip().lower()          # research: speed|balanced|quality
+        self.research_pipeline = e("RETRO_RESEARCH_PIPELINE", "1") == "1"
         self.embed_model = e("RETRO_EMBED_MODEL", "bge-m3")          # multilingual, for notebooks
         self.docs_dir = Path(e("RETRO_DOCS_DIR", Path.home() / "RetroDocs"))   # the ONLY folder files are read from
 
@@ -255,6 +260,77 @@ def _searx(core, q):
             for r in data.get("results", [])[:5] if str(r.get("url", "")).startswith(("http://", "https://"))]
 
 
+class _DDGParser(HTMLParser):
+    """DuckDuckGo's plain-HTML results page: <a class="result__a" href=...> and class="result__snippet"."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.items, self._cur, self._mode = [], None, None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        cls = a.get("class") or ""
+        if "result__a" in cls.split():
+            self._cur = {"title": "", "url": _ddg_url(a.get("href") or ""), "snippet": ""}
+            self.items.append(self._cur)
+            self._mode = "title"
+        elif "result__snippet" in cls.split() and self._cur is not None:
+            self._mode = "snippet"
+
+    def handle_endtag(self, tag):
+        if tag in ("a", "div", "td") and self._mode:
+            self._mode = None
+
+    def handle_data(self, d):
+        if self._cur is not None and self._mode:
+            self._cur[self._mode] += d
+
+
+def _ddg_url(href):
+    u = urllib.parse.urlsplit(href if "//" in href else "//" + href, scheme="https")
+    if u.netloc.endswith("duckduckgo.com") and u.path.startswith("/l/"):
+        href = urllib.parse.parse_qs(u.query).get("uddg", [""])[0]
+    elif href.startswith("//"):
+        href = "https:" + href
+    return href if href.startswith(("http://", "https://")) else ""
+
+
+def _ddg(core, q):
+    base = os.environ.get("RETRO_DDG_BASE") or "https://html.duckduckgo.com"
+    req = urllib.request.Request(base + "/html/?" + urllib.parse.urlencode({"q": q}), headers=_UA)
+    with urllib.request.urlopen(req, timeout=10) as r:
+        html = r.read(1_000_000).decode("utf-8", errors="replace")
+    p = _DDGParser()
+    p.feed(html)
+    out = []
+    for it in p.items:
+        if it["url"] and it["title"].strip():
+            out.append({"title": " ".join(it["title"].split()), "url": it["url"],
+                        "snippet": " ".join(it["snippet"].split())[:400]})
+    return out[:6]
+
+
+def search_results(core, q):
+    """Search with the configured provider. Never raises for a provider that is merely down: falls back."""
+    prov = core.cfg.search_provider
+    chain = {"wikipedia": [_wiki], "searxng": [_searx], "ddg": [_ddg, _wiki]}.get(prov)
+    if chain is None:                                   # auto
+        chain = [_searx] if core.cfg.searxng else [_ddg, _wiki]
+    if prov == "searxng" and not core.cfg.searxng:
+        chain = [_wiki]
+    res, last = [], None
+    for fn in chain:
+        try:
+            res = fn(core, q)
+        except (OSError, ValueError, KeyError, AttributeError) as e:
+            last = e
+            continue
+        if res:
+            break
+    if not res and last is not None and not isinstance(last, (KeyError, AttributeError)):
+        raise last
+    return res
+
+
 def tool_web_search(core, args, ctx=None):
     ctx = _ctx(ctx)
     q = str(args.get("query", "")).strip()[:200]
@@ -263,7 +339,7 @@ def tool_web_search(core, args, ctx=None):
     if not core._search_allowed():
         return "عمليات البحث كتير، جرّب بعد شوية."
     try:
-        res = _searx(core, q) if core.cfg.searxng else _wiki(core, q)
+        res = search_results(core, q)
     except (OSError, ValueError, KeyError, AttributeError):
         return "البحث فشل (مفيش إنترنت أو الموقع مش متاح)."
     if not res:
@@ -353,34 +429,46 @@ def html_to_text(raw: str):
 _FETCH_PORTS = (None, 80, 443)   # only ordinary web ports
 
 
+class FetchRefused(Exception):
+    """A page could not (or must not) be read. The message is safe to show the user."""
+
+
+def fetch_url_text(url):
+    """Safely read ONE public web page -> (title, text). The caller decides WHICH urls are allowed."""
+    p = urllib.parse.urlsplit(url)
+    try:
+        port = p.port
+    except ValueError:
+        raise FetchRefused("رابط مش مسموح.")
+    if p.scheme not in ("http", "https") or not p.hostname or p.username or p.password or port not in _FETCH_PORTS:
+        raise FetchRefused("رابط مش مسموح.")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _H1, _H2)
+    try:
+        with opener.open(urllib.request.Request(url, headers={**_UA, "Accept": "text/html,text/plain"}), timeout=10) as r:
+            if r.headers.get_content_type() not in ("text/html", "text/plain", "application/xhtml+xml"):
+                raise FetchRefused("نوع الملف مش مدعوم (بقرا صفحات نصية بس).")
+            raw = r.read(1_500_000)
+            charset = r.headers.get_content_charset() or "utf-8"
+    except OSError as e:
+        raise FetchRefused("ممنوع: العنوان ده مش عام." if "blocked address" in str(e) else "فتح الصفحة فشل.")
+    except ValueError:
+        raise FetchRefused("رابط مش مسموح.")
+    try:
+        html = raw.decode(charset, errors="replace")
+    except LookupError:
+        html = raw.decode("utf-8", errors="replace")
+    return html_to_text(html) if "html" in html[:2000].lower() or "<" in html[:200] else ("", html)
+
+
 def tool_fetch_page(core, args, ctx=None):
     ctx = _ctx(ctx)
     url = str(args.get("url", "")).strip()
     if url not in ctx["allowed_urls"] and url not in {x["url"] for x in ctx["sources"]}:
         return "ممنوع: مقدرش أفتح غير الروابط اللي ظهرت في نتايج البحث أو اللي المستخدم كتبها."
-    p = urllib.parse.urlsplit(url)
     try:
-        port = p.port
-    except ValueError:
-        return "رابط مش مسموح."
-    if p.scheme not in ("http", "https") or not p.hostname or p.username or p.password or port not in _FETCH_PORTS:
-        return "رابط مش مسموح."
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _H1, _H2)
-    try:
-        with opener.open(urllib.request.Request(url, headers={**_UA, "Accept": "text/html,text/plain"}), timeout=10) as r:
-            if r.headers.get_content_type() not in ("text/html", "text/plain", "application/xhtml+xml"):
-                return "نوع الملف مش مدعوم (بقرا صفحات نصية بس)."
-            raw = r.read(1_500_000)
-            charset = r.headers.get_content_charset() or "utf-8"
-    except OSError as e:
-        return "ممنوع: العنوان ده مش عام." if "blocked address" in str(e) else "فتح الصفحة فشل."
-    except ValueError:
-        return "رابط مش مسموح."
-    try:
-        html = raw.decode(charset, errors="replace")
-    except LookupError:
-        html = raw.decode("utf-8", errors="replace")
-    title, text = html_to_text(html) if "html" in html[:2000].lower() or "<" in html[:200] else ("", html)
+        title, text = fetch_url_text(url)
+    except FetchRefused as e:
+        return str(e)
     return f"[{_reg(ctx, title or url, url)}] {title or url} ({url}):\n{text[:4000]}"
 
 
@@ -393,6 +481,7 @@ class Retro:
         self.last_model = None
         self._tools_ok = {}               # model -> does it support native tool calling
         self._search_times = deque()
+        self._research_times = deque()
         self.model_tools = {}             # tools the MODEL may call (read-only, harmless)
         self._register_builtin_tools()
         self._register_model_tools()
@@ -522,10 +611,11 @@ class Retro:
     def _session(self, uid):
         return self.sessions.setdefault(uid, {"mode": DEFAULT_MODE, "history": [], "saved": 0, "notebook": None})
 
-    def _system(self, uid, mode, sources_text=""):
+    def _system(self, uid, mode, sources_text="", query=""):
         people = "(مفيش ذاكرة طويلة المدى هنا)"
         if self._mem_on(uid):
-            people = self.read_people(uid)
+            from retrieval import select_people
+            people = select_people(self.read_people(uid), query)
             notes = self._notes(uid)
             if notes.strip():
                 people += "\n# ملاحظات\n" + notes
@@ -544,14 +634,46 @@ class Retro:
             raise BotError("الأوضاع المتاحة: " + "، ".join(PROMPTS))
         self._session(uid)["mode"] = mode
 
-    def chat(self, raw_id, text, mode=None) -> str:
-        return self.chat_full(raw_id, text, mode)["reply"]
+    def _set_depth(self, uid, depth):
+        import research
+        depth = depth.strip().lower()
+        if depth not in research.DEPTHS:
+            raise BotError("مستويات البحث: " + "، ".join(research.DEPTHS))
+        self._session(uid)["depth"] = depth
 
-    def chat_ex(self, raw_id, text, mode=None):
-        r = self.chat_full(raw_id, text, mode)
+    def _research_prepare(self, uid, s, text, ctx, msgs, used):
+        """Perplexity-style pipeline (see research.py). Returns (piped, skip_model, no_tools).
+        May set ctx['early_reply'] (then the model is not called) or ctx['no_cite']."""
+        import research
+        depth = s.get("depth") or (self.cfg.depth if self.cfg.depth in research.DEPTHS else research.DEFAULT_DEPTH)
+        users = [m["content"] for m in s["history"] if m["role"] == "user"]
+        p = research.plan(self, users, text, depth)
+        if not p["search"]:
+            ctx["no_cite"] = True
+            used.append("بدون بحث (مش محتاج مصادر)")
+            return True, False, True
+        if not research._rate_ok(self):
+            ctx["early_reply"], ctx["no_cite"] = "عمليات البحث كتير، جرّب بعد شوية.", True
+            return True, True, True
+        passages, notes = research.gather(self, p["queries"], p["standalone"], depth, ctx)
+        used.append(f"بحث ({depth}): " + " | ".join(p["queries"]))
+        used.extend(notes)
+        if not passages:
+            ctx["early_reply"], ctx["no_cite"] = research.NO_HITS, True
+            return True, True, True
+        msgs[0]["content"] = self._system(uid, "research", research.sources_block(passages), text)
+        if p["standalone"].strip() != text.strip():
+            msgs[0]["content"] += "\n\n# السؤال بعد التوضيح (ده اللي تجاوب عليه)\n" + p["standalone"]
+        return True, False, True
+
+    def chat(self, raw_id, text, mode=None, depth=None) -> str:
+        return self.chat_full(raw_id, text, mode, depth)["reply"]
+
+    def chat_ex(self, raw_id, text, mode=None, depth=None):
+        r = self.chat_full(raw_id, text, mode, depth)
         return r["reply"], r["used"]
 
-    def chat_full(self, raw_id, text, mode=None):
+    def chat_full(self, raw_id, text, mode=None, depth=None):
         """Returns {'reply', 'used': [tool labels], 'sources': [{'n','title','url'}]}."""
         uid = self.resolve_user(raw_id)
         text = text.strip()
@@ -559,6 +681,8 @@ class Retro:
             raise BotError("الرسالة فاضية.")
         if mode:
             self._set_mode(uid, mode)
+        if depth:
+            self._set_depth(uid, depth)
         s = self._session(uid)
         cfg = MODE_CFG[s["mode"]]
         used = []
@@ -571,7 +695,7 @@ class Retro:
             recent = s["history"][-self.cfg.max_messages:]
             while recent and recent[0]["role"] != "user":
                 recent = recent[1:]
-            msgs = [{"role": "system", "content": self._system(uid, s["mode"])}] + recent
+            msgs = [{"role": "system", "content": self._system(uid, s["mode"], "", text)}] + recent
             schemas = self._model_tool_schemas() if cfg["tools"] else None
             try:
                 skip_model = False
@@ -584,10 +708,15 @@ class Retro:
                     msgs[0]["content"] = self._system(uid, s["mode"], "\n\n".join(
                         f"[{x['n']}] ({x['title']} — {x['url']})\n{x['text']}" for x in found))
                     skip_model = not found
+                piped = False
+                if s["mode"] == "research" and self.cfg.research_pipeline and self.cfg.web_search:
+                    piped, skip_model, early = self._research_prepare(uid, s, text, ctx, msgs, used)
+                    if early:
+                        schemas = None
                 reply = ""
                 for step in range(steps + 1):
                     if skip_model:
-                        reply = "مالقيتش في المفكرة حاجة مرتبطة بسؤالك. جرّب تسأل بصيغة تانية أو ضيف الملف المناسب."
+                        reply = ctx.get("early_reply") or "مالقيتش في المفكرة حاجة مرتبطة بسؤالك. جرّب تسأل بصيغة تانية أو ضيف الملف المناسب."
                         break
                     allow = schemas if step < steps else None
                     m = self._call_msg(msgs, allow, cfg["temp"])
@@ -609,7 +738,7 @@ class Retro:
                         msgs.append({"role": "tool", "tool_name": name, "content": result})
                 if not reply:
                     reply = "مقدرتش أطلّع إجابة المرة دي، جرّب تسألني بشكل تاني."
-                if cfg.get("cite") and not skip_model:
+                if cfg.get("cite") and not skip_model and not ctx.get("no_cite"):
                     reply = self._finalize_citations(reply, ctx["sources"])
             except BotError:
                 s["history"].pop()
@@ -786,7 +915,8 @@ class Retro:
             miss = [m for m in core.cfg.models if m not in inst]
             out = [f"Ollama شغّال. الموديلات المتظبطة: {', '.join(core.cfg.models)}"]
             out.append("آخر موديل استخدمته: " + (core.last_model or "لسه"))
-            out.append("البحث: " + (("SearXNG" if core.cfg.searxng else "Wikipedia (" + ",".join(core.cfg.search_langs) + ")")
+            out.append("البحث: " + (core.cfg.search_provider + (" (SearXNG)" if core.cfg.searxng else "")
+                                   + " | وضع البحث: " + ("متعدد الخطوات" if core.cfg.research_pipeline else "قديم")
                                    if core.cfg.web_search else "مقفول"))
             no_tools = [m for m, ok in core._tools_ok.items() if not ok]
             if no_tools:
@@ -807,6 +937,15 @@ class Retro:
             core._set_mode(uid, arg.strip())
             return "اتغيّر الوضع لـ " + arg.strip()
 
+        def depth_(core, uid, arg):
+            import research
+            if not arg.strip():
+                cur = core._session(uid).get("depth") or core.cfg.depth
+                return "عمق البحث الحالي: " + cur + "\nالمتاح: " + "، ".join(research.DEPTHS)
+            core._set_depth(uid, arg)
+            return "اتغيّر عمق البحث لـ " + arg.strip().lower()
+
+        self.register_tool("depth", depth_, False, "عمق وضع البحث: speed / balanced / quality")
         self.register_tool("status", status, True, "حالة الموديل والاتصال")
         self.register_tool("help", help_, False, "قايمة الأوامر")
         self.register_tool("mode", mode, False, "تغيير الوضع: casual / vent / practical / study")
