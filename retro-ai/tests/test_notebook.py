@@ -1,4 +1,3 @@
-import os
 import sys
 import unittest
 from pathlib import Path
@@ -216,7 +215,7 @@ class NotebookTests(Base):
         self.assertTrue(all(len(c) <= 1700 for c in notebook.chunk_text("x" * 10000)))
 
     def test_normalisation(self):
-        self.assertEqual(notebook.norm("الأهرامَات مدرسة"), "الاهرامات مدرسه")
+        self.assertEqual(__import__("retrieval").norm("الأهرامَات مدرسة"), "الاهرامات مدرسه")
 
 
 if __name__ == "__main__":

@@ -8,7 +8,6 @@ Safety: files are read only from ONE configured folder (no free paths, symlinks
 that point outside are rejected); notebook commands are owner-only.
 """
 import json
-import math
 import os
 import random
 import re
@@ -21,7 +20,7 @@ SUPPORTED = {".txt", ".md", ".pdf"}
 MAX_FILE = 30 * 1024 * 1024
 MAX_CHUNKS = 20000
 
-from retrieval import bm25, chunk_text, cosine, norm, rrf, tokens  # noqa: E402,F401  (shared helpers)
+from retrieval import bm25, chunk_text, cosine, rrf  # noqa: E402
 
 
 def read_file(path: Path):

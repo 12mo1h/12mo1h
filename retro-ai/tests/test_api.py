@@ -13,7 +13,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core  # noqa: E402
 import web  # noqa: E402
-import discord_bot as db  # noqa: E402
 from test_core import Fake  # noqa: E402
 
 KEY = "k" * 32
@@ -80,43 +79,3 @@ class ApiTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as cm:
             urllib.request.urlopen(req)
         self.assertEqual(cm.exception.code, 403)
-
-
-class DiscordLogicTests(unittest.TestCase):
-    def test_split_short_and_long(self):
-        self.assertEqual(db.split_message("hi"), ["hi"])
-        long = ("كلمة " * 1000).strip()
-        parts = db.split_message(long)
-        self.assertGreater(len(parts), 1)
-        self.assertTrue(all(len(p) <= 1900 for p in parts))
-        self.assertEqual(" ".join(parts).split(), long.split())   # nothing lost
-
-    def test_split_without_spaces(self):
-        parts = db.split_message("x" * 5000)
-        self.assertTrue(all(len(p) <= 1900 for p in parts))
-        self.assertEqual("".join(parts), "x" * 5000)
-
-    def test_split_prefers_paragraph_breaks(self):
-        text = "a" * 1000 + "\n\n" + "b" * 1000
-        self.assertEqual(db.split_message(text), ["a" * 1000, "b" * 1000])
-
-    def test_should_reply_policy(self):
-        k = dict(owner="111", public=False, channels=set())
-        self.assertTrue(db.should_reply(111, True, False, 5, **k))        # owner DM
-        self.assertTrue(db.should_reply(111, False, True, 5, **k))        # owner mention
-        self.assertFalse(db.should_reply(111, False, False, 5, **k))      # owner, no mention
-        self.assertFalse(db.should_reply(222, True, False, 5, **k))       # stranger DM
-        self.assertFalse(db.should_reply(222, False, True, 5, **k))       # stranger, not public
-        p = dict(owner="111", public=True, channels={"7"})
-        self.assertTrue(db.should_reply(222, False, True, 7, **p))
-        self.assertFalse(db.should_reply(222, False, True, 8, **p))       # wrong channel
-        self.assertFalse(db.should_reply(222, False, False, 7, **p))      # no mention
-        self.assertFalse(db.should_reply(222, True, True, 7, **p))        # stranger DM even if public
-        self.assertFalse(db.should_reply(111, True, False, 5, owner="", public=False, channels=set()) and False)
-
-    def test_clean_mention(self):
-        self.assertEqual(db.clean_mention("<@999> هاي <@!999>", 999), "هاي")
-
-
-if __name__ == "__main__":
-    unittest.main()

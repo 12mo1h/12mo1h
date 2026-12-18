@@ -79,10 +79,7 @@ def plan(core, user_history, question, depth):
     n = DEPTHS[depth]["queries"]
     hist = "\n".join("- " + h[:300] for h in user_history[-4:-1]) or "(مفيش)"
     prompt = PLAN_PROMPT.format(n=n, history=hist, question=question)
-    try:
-        out = core._call_msg([{"role": "user", "content": prompt}], None, 0.0).get("content", "")
-    except BotError:
-        raise
+    out = core._call_msg([{"role": "user", "content": prompt}], None, 0.0).get("content", "")
     return parse_plan(out, question, n)
 
 

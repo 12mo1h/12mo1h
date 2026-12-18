@@ -7,7 +7,11 @@
 core.py       النواة (محادثة + أدوات + ذاكرة + صلاحيات)
 notebook.py   المفكرات (شبه NotebookLM)
 web.py        واجهة الويب + تطبيق التليفون (PWA) + الدخول بكلمة سر
-cli.py        سطر أوامر            discord_bot.py  واجهة ديسكورد (مركونة)
+cli.py        سطر أوامر
+panel.py      بوابة لوحة تحكم بوت ديسكورد
+research.py   خط البحث (خطة ← بحث ← ترتيب ← إجابة بمصادر)
+retrieval.py  أدوات الترتيب المشتركة (BM25 / RRF / تقطيع)
+discord-integration/  ربط بوت ديسكورد الحقيقي (patches)
 tests/        83+ اختبار:  python3 -m unittest discover -s tests
 DOWNLOADS.md  كل اللي لازم تنزّله على جهازك
 ```

@@ -27,7 +27,7 @@ class Fake:
     def bow(text):
         """Deterministic bag-of-words 'embedding' so retrieval can be tested without a model."""
         import zlib
-        from notebook import norm
+        from retrieval import norm
         v = [0.0] * 64
         for t in re.findall(r"\w+", norm(text)):
             if len(t) > 1:
