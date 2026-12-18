@@ -44,6 +44,7 @@ WHISPER_MODEL = os.environ.get("RETRO_WHISPER", "small")
 STT_LANG = os.environ.get("RETRO_STT_LANG", "ar")
 # Key for other interfaces (Discord bot...) that call /v1/*. Off unless >= 16 chars.
 API_KEY = os.environ.get("RETRO_API_KEY", "")
+BRIDGE = {"last": 0.0, "count": 0}   # last request from the Discord bot over /v1
 PASSWORD = os.environ.get("RETRO_WEB_PASSWORD", "")
 ALLOWED_HOSTS = {h.strip().lower() for h in os.environ.get("RETRO_ALLOWED_HOSTS", "").split(",") if h.strip()}
 COOKIE_SECURE = os.environ.get("RETRO_COOKIE_SECURE", "0") == "1"   # set to 1 behind HTTPS (tailscale serve)
@@ -281,6 +282,28 @@ class H(BaseHTTPRequestHandler):
             return self._send(502, {"error": str(e)})
         self._send(status, data, ctype)
 
+    def _bot_status(self):
+        """Discord-bot health for the Retro AI UI. Reads the bot's own heartbeat through the panel."""
+        ago = round(time.time() - BRIDGE["last"]) if BRIDGE["last"] else None
+        out = {"panel": PANEL.enabled, "bridge": {"enabled": len(API_KEY) >= 16, "last_ago": ago, "count": BRIDGE["count"]}}
+        if not PANEL.enabled:
+            return self._send(200, out)
+        try:
+            st, _, data = PANEL.forward("GET", "/api/overview")
+            j = json.loads(data) if st == 200 else {}
+        except (panel_mod.PanelError, ValueError) as e:
+            out["error"] = str(e) if isinstance(e, panel_mod.PanelError) else "رد غير مفهوم من لوحة البوت"
+            return self._send(200, out)
+        if st != 200:
+            out["error"] = "لوحة البوت رجّعت خطأ %d" % st
+            return self._send(200, out)
+        scal = lambda d: {k: v for k, v in (d or {}).items() if isinstance(v, (str, int, float, bool))}
+        out["bot"] = scal(j.get("bot"))
+        out["stats"] = scal(j.get("stats"))
+        out["errors"] = [{k: (v[:200] if isinstance(v, str) else v) for k, v in scal(e).items()}
+                         for e in (j.get("recent_errors") or [])[:5] if isinstance(e, dict)]
+        self._send(200, out)
+
     # ---------- routes ----------
     def do_GET(self):
         if not self._guard():
@@ -303,6 +326,8 @@ class H(BaseHTTPRequestHandler):
             return self._panel("GET")
         if path == "/":
             self._send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
+        elif path == "/api/bot":
+            self._bot_status()
         elif path == "/api/config":
             self._send(200, {"tts": TTS_MODE, "model": retro.cfg.models[0], "auth": bool(PASSWORD),
                              "modes": list(core.PROMPTS), "default_mode": core.DEFAULT_MODE,
@@ -321,6 +346,7 @@ class H(BaseHTTPRequestHandler):
         try:
             j = json.loads(self._body(1_000_000))
             user = str(j["user"])
+            BRIDGE["last"] = time.time(); BRIDGE["count"] += 1
             if self.path == "/v1/chat":
                 r = retro.chat_full(user, j["text"], j.get("mode"), j.get("depth"))
                 self._send(200, {"reply": r["reply"], "model": retro.last_model, "tools": r["used"], "sources": r["sources"]})

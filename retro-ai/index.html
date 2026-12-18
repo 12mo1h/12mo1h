@@ -53,6 +53,7 @@ main{display:flex;flex-direction:column;min-width:0;height:100%;background:var(-
 .brand b{display:block;font-size:19px;font-weight:600;line-height:1.2}
 .live{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px}
 .live i{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--muted);flex:none} .muted{color:var(--muted)}
 .live.ok i{background:var(--ok)} .live.bad i{background:var(--danger)}
 .new{display:flex;align-items:center;justify-content:center;gap:8px;min-height:46px;border-radius:12px;background:var(--accent);color:var(--on-accent);font-weight:600}
 .new:hover{filter:brightness(1.06)}
@@ -214,6 +215,7 @@ dialog header h2{margin:0;font-size:17px}
     </div>
     <div class="foot">
       <button class="row" id="peopleB"><svg class="i"><use href="#i-users"/></svg><span class="grow">الناس اللي فاكرهم</span></button>
+      <button class="row" id="botB"><svg class="i"><use href="#i-bot"/></svg><span class="grow">حالة بوت الديسكورد</span><i class="dot" id="botDot"></i></button>
       <a class="row" id="panelB" href="/panel/" hidden><svg class="i"><use href="#i-bot"/></svg><span class="grow">لوحة تحكم البوت</span></a>
       <button class="row" id="speakT" role="switch" aria-checked="false"><svg class="i"><use href="#i-vol"/></svg><span class="grow">قراءة الردود بصوت</span><span class="sw"></span></button>
       <button class="row" id="auto" role="switch" aria-checked="false"><svg class="i"><use href="#i-mic"/></svg><span class="grow">إرسال تلقائي بعد الكلام</span><span class="sw"></span></button>
@@ -244,6 +246,10 @@ dialog header h2{margin:0;font-size:17px}
 <dialog id="peopleD">
   <header><h2>الناس اللي فاكرهم</h2><button class="icon" id="closeD" aria-label="إغلاق"><svg class="i"><use href="#i-x"/></svg></button></header>
   <div id="people" class="body"></div>
+</dialog>
+<dialog id="botD">
+  <header><h2>بوت الديسكورد</h2><button class="icon" id="closeB" aria-label="إغلاق"><svg class="i"><use href="#i-x"/></svg></button></header>
+  <div id="botBody" class="body" style="padding:16px 18px 20px;overflow-y:auto;max-height:60vh"></div>
 </dialog>
 <div id="toast" aria-live="polite"></div>
 
@@ -412,6 +418,25 @@ $('menuB').onclick=openMenu;$('scrim').onclick=closeMenu;
 $('newB').onclick=async()=>{closeMenu();setStatus('بحفظ الذاكرة…');
   try{const j=await post('/api/new');emptyState();setStatus('');toast(j.message||'محادثة جديدة')}catch(e){setStatus(e.message)}};
 $('peopleB').onclick=async()=>{closeMenu();try{const j=await post('/api/tool',{name:'people'});$('people').innerHTML=md(j.result);$('peopleD').showModal()}catch(e){toast(e.message)}};
+function ago(n){return n==null?'لسه ما كلّمش Retro AI':n<60?'من '+n+' ثانية':n<3600?'من '+Math.round(n/60)+' دقيقة':'من '+Math.round(n/3600)+' ساعة'}
+async function botStatus(show){
+  const b=$('botBody');if(show){b.textContent='بيتحمّل... (أول مرة ممكن ياخد ثواني)';$('botD').showModal()}
+  let j;try{j=await api('/api/bot')}catch(e){if(show)b.textContent=e.message;return}
+  const on=j.bot&&j.bot.is_online;
+  $('botDot').style.background=on?'var(--ok)':(j.bot?'var(--danger)':'var(--muted)');
+  if(!show&&!$('botD').open)return;
+  const L=[];
+  L.push('<p><b>'+(on?'🟢 شغّال':j.bot?'🔴 واقف':'⚪ مش معروف')+'</b>'+(j.bot&&j.bot.status_text?' — '+esc(String(j.bot.status_text)):'')+'</p>');
+  if(!j.panel)L.push('<p class="muted">لوحة البوت مش متوصّلة. شغّل Retro AI ومعاه <code>RETRO_BOT_DIR</code> (مسار فولدر البوت).</p>');
+  if(j.error)L.push('<p class="muted">'+esc(j.error)+'</p>');
+  if(j.stats)L.push('<p>ردود تلقائية: '+(j.stats.active_rules_count??'-')+'/'+(j.stats.total_rules_count??'-')+' · أوامر: '+(j.stats.enabled_commands_count??'-')+'/'+(j.stats.total_commands_count??'-')+' · معرفة: '+(j.stats.curated_knowledge_count??'-')+'</p>');
+  const br=j.bridge;L.push('<p>الربط بـRetro AI: '+(br.enabled?'مفعّل':'مقفول (حط RETRO_API_KEY)')+' · آخر طلب '+ago(br.last_ago)+' · عدد الطلبات '+br.count+'</p>');
+  if(j.errors&&j.errors.length)L.push('<p><b>آخر الأخطاء</b></p><ul>'+j.errors.map(e=>'<li>'+esc(String(e.message||e.details||e.action||JSON.stringify(e)))+'</li>').join('')+'</ul>');
+  L.push(j.panel?'<p><a href="/panel/">فتح لوحة التحكم الكاملة</a></p>':'');
+  b.innerHTML=L.join('')}
+$('botB').onclick=()=>{closeMenu();botStatus(true)};
+$('closeB').onclick=()=>$('botD').close();
+$('botD').addEventListener('click',e=>{if(e.target===$('botD'))$('botD').close()});
 $('closeD').onclick=()=>$('peopleD').close();
 $('peopleD').addEventListener('click',e=>{if(e.target===$('peopleD'))$('peopleD').close()});
 const THEMES=[['auto','تلقائي'],['light','فاتح'],['dark','غامق']];
@@ -426,7 +451,7 @@ paintTheme();
 /* ---------- start ---------- */
 function live(ok,text){$('live').className='live '+(ok?'ok':'bad');$('liveT').textContent=text}
 api('/api/config').then(c=>{cfg=c;
-  if(c.auth)$('lockB').hidden=false;if(c.panel)$('panelB').hidden=false;
+  if(c.auth)$('lockB').hidden=false;if(c.panel){$('panelB').hidden=false;botStatus(false);setInterval(()=>botStatus(false),30000)}
   $('model').textContent=c.model;live(true,'شغّال على جهازك');
   if(!MODES.some(m=>m.id===mode)||!c.modes.includes(mode))mode=c.default_mode;
   paintDepth();drawModes();if(!col.querySelector('.msg'))emptyState()
