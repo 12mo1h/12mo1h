@@ -33,5 +33,23 @@ os.environ["RETRO_AI_KEY"] = "w" * 20; fb = run(msg(1, True)); assert "الذك�
 os.environ["RETRO_AI_KEY"] = "k" * 20; os.environ["RETRO_AI_URL"] = "http://127.0.0.1:1"; os.environ["RETRO_AI_TIMEOUT"] = "3"
 fb2 = run(msg(1, True)); assert "الذكاء" not in fb2, fb2  # down -> old fallback
 os.environ["RETRO_AI_URL"] = f"http://127.0.0.1:{srv.server_port}"
-n=len(seen); run(msg(1, True), "ازيك يا ريترو"); assert len(seen)==n, "rule-based small talk must stay local"
+# ---- AI first (default) ----
+n = len(seen); r_ai = run(msg(1, True), "ازيك يا ريترو"); assert len(seen) == n + 1, "AI-first: small talk goes to Retro AI"
+assert "من الذكاء" in r_ai
+n = len(seen)
+m = msg(1, True); m.guild.get_member = lambda i: None; m.guild.members = []; m.guild.owner = None; m.guild.name = "S"
+try:
+    run(m, "مين صاحب السيرفر")
+except Exception as e:  # fake guild is thin; what matters is that AI was not asked
+    print("server fact path raised on thin fake guild:", type(e).__name__)
+assert len(seen) == n, "live server facts stay local"
+n = len(seen); run(msg(1, True), "اعمل qr للينك https://example.com"); assert len(seen) == n, "QR stays local"
+n = len(seen); run(msg(2), "ازيك يا ريترو"); assert len(seen) == n, "strangers never reach the AI by default"
+os.environ["RETRO_AI_KEY"] = "w" * 20; down = run(msg(1, True), "ازيك يا ريترو"); assert "من الذكاء" not in down and down.strip(), down  # AI refused -> old greeting
+os.environ["RETRO_AI_KEY"] = "k" * 20
+# ---- old order when RETRO_AI_FIRST=0 ----
+os.environ["RETRO_AI_FIRST"] = "0"
+n = len(seen); run(msg(1, True), "ازيك يا ريترو"); assert len(seen) == n, "FIRST=0: rule-based small talk stays local"
+run(msg(1, True), Q); assert len(seen) == n + 1, "FIRST=0: unknown still reaches the AI as last step"
+os.environ.pop("RETRO_AI_FIRST")
 print("OK", res["off"][:30], "|", r)

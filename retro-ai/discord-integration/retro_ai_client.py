@@ -9,6 +9,8 @@ Env (all optional; unset RETRO_AI_KEY = the bridge is off and nothing changes):
   RETRO_AI_URL      default http://127.0.0.1:8765  (the bot must run on the same PC, or reach it via Tailscale)
   RETRO_AI_FOR      "owner" (default: only the server owner gets AI answers) or "everyone"
   RETRO_AI_TIMEOUT  seconds, default 90 (a local model can be slow)
+  RETRO_AI_FIRST    1 (default) = Retro AI answers first and understands what you mean; the old rules keep only
+                    what the AI cannot know (live server facts, how-to, QR, teaching). 0 = old rules first.
 """
 import logging
 import os
@@ -41,6 +43,11 @@ def allowed_for(message: Any) -> bool:
         return True
     guild, author = getattr(message, "guild", None), message.author
     return bool(guild is not None and author.id == getattr(guild, "owner_id", None))
+
+
+def first_for(message: Any) -> bool:
+    """Should Retro AI see this message BEFORE the old canned rules?"""
+    return allowed_for(message) and os.environ.get("RETRO_AI_FIRST", "1").strip() != "0"
 
 
 async def ask(user_id: int, text: str) -> Optional[str]:

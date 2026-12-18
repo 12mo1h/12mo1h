@@ -1,12 +1,33 @@
 --- a/core/discord/retro_chat.py	2026-11-24 11:34:52.000000000 +0000
-+++ b/core/discord/retro_chat.py	2026-12-18 00:09:19.840428391 +0000
-@@ -648,6 +648,14 @@
-         memory.remember(channel_id, user_id, "knowledge")
-         return answer
++++ b/core/discord/retro_chat.py	2026-12-18 08:57:08.720616029 +0000
+@@ -615,6 +615,22 @@
+     if taught:
+         return taught
  
 +    from . import retro_ai_client
 +
-+    if retro_ai_client.allowed_for(message):
++    tried_ai = False
++    if retro_ai_client.first_for(message):
++        # Retro AI understands what was meant. Old rules keep only what it cannot know:
++        # live facts about this server, how to use the bot's own features, QR.
++        from core.retro_ai import is_qr_request
++
++        local_only = _server_fact(folded, message.guild, message.author) or _how_to(folded) or is_qr_request(text.lower())
++        if not local_only:
++            tried_ai = True
++            ai_reply = await retro_ai_client.ask(user_id, text)
++            if ai_reply:
++                memory.remember(channel_id, user_id, "ai")
++                return discord.utils.escape_mentions(ai_reply)
++
+     bot_user = getattr(getattr(message, "guild", None), "me", None)
+     banter = _banter(text, message, getattr(bot_user, "id", None))
+     if banter:
+@@ -648,6 +664,12 @@
+         memory.remember(channel_id, user_id, "knowledge")
+         return answer
+ 
++    if not tried_ai and retro_ai_client.allowed_for(message):
 +        ai_reply = await retro_ai_client.ask(user_id, text)
 +        if ai_reply:
 +            memory.remember(channel_id, user_id, "ai")
