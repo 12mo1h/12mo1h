@@ -1,0 +1,17 @@
+--- a/core/discord/retro_chat.py	2026-11-24 11:34:52.000000000 +0000
++++ b/core/discord/retro_chat.py	2026-12-18 00:09:19.840428391 +0000
+@@ -648,6 +648,14 @@
+         memory.remember(channel_id, user_id, "knowledge")
+         return answer
+ 
++    from . import retro_ai_client
++
++    if retro_ai_client.allowed_for(message):
++        ai_reply = await retro_ai_client.ask(user_id, text)
++        if ai_reply:
++            memory.remember(channel_id, user_id, "ai")
++            return discord.utils.escape_mentions(ai_reply)
++
+     memory.remember(channel_id, user_id, "unknown")
+     if not _looks_like_question(text):
+         return random.choice((
